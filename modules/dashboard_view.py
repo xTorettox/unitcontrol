@@ -13,83 +13,89 @@ from modules.checklist_view import render_pdf_download_block, sanitize_filename,
 
 def build_excel_export_bytes(inspections: list, quick_reports: list, vehicles: list) -> bytes:
     """Genera un archivo Excel (.xlsx) estructurado con múltiples pestañas para análisis y auditoría."""
-    output = io.BytesIO()
-    with pd.ExcelWriter(output, engine='openpyxl') as writer:
-        # Pestaña 1: Reportes Rápidos y Desvíos
-        if quick_reports:
-            qr_rows = []
-            for qr in quick_reports:
-                qr_rows.append({
-                    "ID": qr.get("id"),
-                    "Fecha": qr.get("fecha"),
-                    "Fecha y Hora": qr.get("fecha_hora"),
-                    "Interno": qr.get("interno"),
-                    "Patente": qr.get("patente"),
-                    "Marca": qr.get("marca"),
-                    "Modelo": qr.get("modelo"),
-                    "Km": qr.get("km"),
-                    "Tipo": str(qr.get("tipo", "")).upper(),
-                    "Categoría": qr.get("categoria"),
-                    "Descripción del Desvío": qr.get("descripcion"),
-                    "Inspector / Reportante": qr.get("user_name"),
-                    "Estado": str(qr.get("status", "pendiente")).upper(),
-                    "Notas de Resolución": qr.get("resolucion_notas", ""),
-                    "Fecha Resolución": qr.get("resolucion_fecha", ""),
-                    "Resuelto Por": qr.get("resolucion_user", "")
-                })
-            df_qr = pd.DataFrame(qr_rows)
-        else:
-            df_qr = pd.DataFrame(columns=["ID", "Fecha", "Interno", "Patente", "Marca", "Km", "Tipo", "Categoría", "Descripción", "Inspector", "Estado"])
-        df_qr.to_excel(writer, sheet_name="Desvíos y Reportes Rápidos", index=False)
+    try:
+        output = io.BytesIO()
+        with pd.ExcelWriter(output, engine='openpyxl') as writer:
+            # Pestaña 1: Reportes Rápidos y Desvíos
+            if quick_reports:
+                qr_rows = []
+                for qr in quick_reports:
+                    qr_rows.append({
+                        "ID": qr.get("id"),
+                        "Fecha": qr.get("fecha"),
+                        "Fecha y Hora": qr.get("fecha_hora"),
+                        "Interno": qr.get("interno"),
+                        "Patente": qr.get("patente"),
+                        "Marca": qr.get("marca"),
+                        "Modelo": qr.get("modelo"),
+                        "Km": qr.get("km"),
+                        "Tipo": str(qr.get("tipo", "")).upper(),
+                        "Categoría": qr.get("categoria"),
+                        "Descripción del Desvío": qr.get("descripcion"),
+                        "Inspector / Reportante": qr.get("user_name"),
+                        "Estado": str(qr.get("status", "pendiente")).upper(),
+                        "Notas de Resolución": qr.get("resolucion_notas", ""),
+                        "Fecha Resolución": qr.get("resolucion_fecha", ""),
+                        "Resuelto Por": qr.get("resolucion_user", "")
+                    })
+                df_qr = pd.DataFrame(qr_rows)
+            else:
+                df_qr = pd.DataFrame(columns=["ID", "Fecha", "Interno", "Patente", "Marca", "Km", "Tipo", "Categoría", "Descripción", "Inspector", "Estado"])
+            df_qr.to_excel(writer, sheet_name="Desvíos y Reportes Rápidos", index=False)
 
-        # Pestaña 2: Inspecciones FSSA 106
-        if inspections:
-            insp_rows = []
-            for ins in inspections:
-                insp_rows.append({
-                    "ID": ins.get("id"),
-                    "Fecha": ins.get("fecha"),
-                    "Período": ins.get("mes_periodo"),
-                    "Interno": ins.get("interno"),
-                    "Patente": ins.get("patente"),
-                    "Marca": ins.get("marca"),
-                    "Modelo": ins.get("modelo"),
-                    "Km": ins.get("km"),
-                    "Inspector": ins.get("user_name"),
-                    "Estado": ins.get("status"),
-                    "No Conformidades (NC)": ins.get("nc_count", 0),
-                    "VTV Vence": ins.get("vtv_vencimiento"),
-                    "Seguro Vence": ins.get("seguro_vencimiento"),
-                    "Observaciones": ins.get("observaciones", ""),
-                    "Firmado Responsable": ins.get("responsable_sitio_nombre", "")
-                })
-            df_insp = pd.DataFrame(insp_rows)
-        else:
-            df_insp = pd.DataFrame(columns=["ID", "Fecha", "Período", "Interno", "Patente", "Marca", "Km", "Inspector", "Estado", "NC"])
-        df_insp.to_excel(writer, sheet_name="Inspecciones FSSA 106", index=False)
+            # Pestaña 2: Inspecciones FSSA 106
+            if inspections:
+                insp_rows = []
+                for ins in inspections:
+                    insp_rows.append({
+                        "ID": ins.get("id"),
+                        "Fecha": ins.get("fecha"),
+                        "Período": ins.get("mes_periodo"),
+                        "Interno": ins.get("interno"),
+                        "Patente": ins.get("patente"),
+                        "Marca": ins.get("marca"),
+                        "Modelo": ins.get("modelo"),
+                        "Km": ins.get("km"),
+                        "Inspector": ins.get("user_name"),
+                        "Estado": ins.get("status"),
+                        "No Conformidades (NC)": ins.get("nc_count", 0),
+                        "VTV Vence": ins.get("vtv_vencimiento"),
+                        "Seguro Vence": ins.get("seguro_vencimiento"),
+                        "Observaciones": ins.get("observaciones", ""),
+                        "Firmado Responsable": ins.get("responsable_sitio_nombre", "")
+                    })
+                df_insp = pd.DataFrame(insp_rows)
+            else:
+                df_insp = pd.DataFrame(columns=["ID", "Fecha", "Período", "Interno", "Patente", "Marca", "Km", "Inspector", "Estado", "NC"])
+            df_insp.to_excel(writer, sheet_name="Inspecciones FSSA 106", index=False)
 
-        # Pestaña 3: Flota de Vehículos
-        if vehicles:
-            veh_rows = []
-            for v in vehicles:
-                veh_rows.append({
-                    "Interno": v.get("interno"),
-                    "Patente": v.get("patente"),
-                    "Marca": v.get("marca"),
-                    "Modelo": v.get("modelo"),
-                    "Km Registrado": v.get("km_actual", 0),
-                    "Vto VTV": v.get("vtv_vencimiento"),
-                    "Vto Seguro": v.get("seguro_vencimiento"),
-                    "Póliza Seguro": v.get("seguro_poliza", ""),
-                    "Tarjeta Verde": "SÍ" if v.get("tarjeta_verde") else "NO",
-                    "Manual": "SÍ" if v.get("manual") else "NO"
-                })
-            df_veh = pd.DataFrame(veh_rows)
-        else:
-            df_veh = pd.DataFrame(columns=["Interno", "Patente", "Marca", "Modelo", "Km", "VTV", "Seguro"])
-        df_veh.to_excel(writer, sheet_name="Flota de Vehículos", index=False)
+            # Pestaña 3: Flota de Vehículos
+            if vehicles:
+                veh_rows = []
+                for v in vehicles:
+                    veh_rows.append({
+                        "Interno": v.get("interno"),
+                        "Patente": v.get("patente"),
+                        "Marca": v.get("marca"),
+                        "Modelo": v.get("modelo"),
+                        "Km Registrado": v.get("km_actual", 0),
+                        "Vto VTV": v.get("vtv_vencimiento"),
+                        "Vto Seguro": v.get("seguro_vencimiento"),
+                        "Póliza Seguro": v.get("seguro_poliza", ""),
+                        "Tarjeta Verde": "SÍ" if v.get("tarjeta_verde") else "NO",
+                        "Manual": "SÍ" if v.get("manual") else "NO"
+                    })
+                df_veh = pd.DataFrame(veh_rows)
+            else:
+                df_veh = pd.DataFrame(columns=["Interno", "Patente", "Marca", "Modelo", "Km", "VTV", "Seguro"])
+            df_veh.to_excel(writer, sheet_name="Flota de Vehículos", index=False)
 
-    return output.getvalue()
+        return output.getvalue()
+    except Exception as e:
+        # Fallback a CSV si openpyxl no está disponible
+        print(f"Excel export fallback: {e}")
+        df_fb = pd.DataFrame(inspections or [{"info": "Sin inspecciones"}])
+        return df_fb.to_csv(index=False).encode('utf-8')
 
 
 def render_dashboard_view(user: dict):

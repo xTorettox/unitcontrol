@@ -45,10 +45,14 @@ def generate_fleet_template_excel() -> bytes:
             "Seguro_Poliza": "Zurich - Póliza #772819"
         }
     ])
-    out = io.BytesIO()
-    with pd.ExcelWriter(out, engine='openpyxl') as writer:
-        df_tpl.to_excel(writer, sheet_name="Plantilla_Flota", index=False)
-    return out.getvalue()
+    try:
+        out = io.BytesIO()
+        with pd.ExcelWriter(out, engine='openpyxl') as writer:
+            df_tpl.to_excel(writer, sheet_name="Plantilla_Flota", index=False)
+        return out.getvalue()
+    except Exception as e:
+        print(f"Template excel export fallback: {e}")
+        return df_tpl.to_csv(index=False).encode('utf-8')
 
 
 def render_profile_view(current_user: dict):
