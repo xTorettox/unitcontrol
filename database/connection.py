@@ -6,6 +6,8 @@ from datetime import datetime
 from typing import Dict, Any, List, Optional
 import bcrypt
 
+from modules.validators import normalize_patente
+
 # Intentar importar Supabase
 try:
     from supabase import create_client, Client
@@ -132,6 +134,29 @@ class DatabaseManager:
                     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     FOREIGN KEY (inspection_id) REFERENCES sullair_inspections(id) ON DELETE CASCADE
                 );
+                CREATE TABLE IF NOT EXISTS sullair_quick_reports (
+                    id TEXT PRIMARY KEY,
+                    fecha TEXT NOT NULL,
+                    fecha_hora TEXT NOT NULL,
+                    user_id TEXT NOT NULL,
+                    user_name TEXT NOT NULL,
+                    vehicle_id TEXT,
+                    interno TEXT NOT NULL,
+                    patente TEXT NOT NULL,
+                    marca TEXT NOT NULL,
+                    modelo TEXT NOT NULL,
+                    km INTEGER NOT NULL DEFAULT 0,
+                    tipo TEXT NOT NULL DEFAULT 'correctivo',
+                    categoria TEXT NOT NULL,
+                    descripcion TEXT NOT NULL,
+                    fotos_json TEXT DEFAULT '[]',
+                    firma_png TEXT,
+                    status TEXT DEFAULT 'pendiente',
+                    resolucion_notas TEXT,
+                    resolucion_fecha TEXT,
+                    resolucion_user TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                );
                 CREATE TABLE IF NOT EXISTS sullair_settings (
                     key TEXT PRIMARY KEY,
                     value TEXT NOT NULL,
@@ -167,7 +192,7 @@ class DatabaseManager:
 
     def _seed_default_data(self):
         """Asegura únicamente las cuentas oficiales iniciales requeridas (clean slate)."""
-        # 1. Limpiar usuarios y vehículos mock/demo antiguos de SQLite
+        # 1. Limpiar usuarios mock/demo antiguos de SQLite
         try:
             conn = sqlite3.connect(DB_FILE)
             cursor = conn.cursor()
@@ -177,12 +202,14 @@ class DatabaseManager:
         except Exception:
             pass
 
-        # 2. Asegurar las dos cuentas principales requeridas
+        # 2. Cuentas principales requeridas:
         # - fcendra (admin, clave C4n1ch3r1426)
         # - ltoto (Lourdes Toto, gestor_cass, clave esmeralda26)
+        # - inspector (Inspector Genérico / Multiusuario, clave sullair2026)
         user_seeds = [
             ("fcendra@sullair.com.ar", "Federico Cendra", "admin", "C4n1ch3r1426", None),
             ("ltoto@sullair.com.ar", "Lourdes Toto", "gestor_cass", "esmeralda26", None),
+            ("inspector@sullair.com.ar", "Inspector Genérico (Turno)", "inspector_generico", "sullair2026", None),
         ]
 
         for email, name, role, pwd, veh_id in user_seeds:
@@ -373,10 +400,37 @@ class DatabaseManager:
         conn.close()
         return dict(row) if row else None
 
+    def get_vehicle_by_patente(self, patente: str) -> Optional[Dict[str, Any]]:
+        clean_pat = normalize_patente(patente)
+        if not clean_pat:
+            return None
+
+        # 1. Supabase
+        if self.use_supabase and self.supabase_client:
+            try:
+                res = self.supabase_client.table("sullair_vehicles").select("*").or_(f"patente.eq.{clean_pat},patente.ilike.%{clean_pat}%").execute()
+                if res.data and len(res.data) > 0:
+                    for v in res.data:
+                        if normalize_patente(v.get("patente", "")) == clean_pat:
+                            return v
+            except Exception as e:
+                print(f"Supabase get_vehicle_by_patente fallback: {e}")
+
+        # 2. SQLite local
+        conn = sqlite3.connect(DB_FILE)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM sullair_vehicles")
+        rows = cursor.fetchall()
+        conn.close()
+        for r in rows:
+            if normalize_patente(r["patente"]) == clean_pat:
+                return dict(r)
+        return None
+
     def create_vehicle(self, data: Dict[str, Any]) -> str:
-        v_id = str(uuid.uuid4())
+        clean_patente = normalize_patente(data.get("patente", ""))
         clean_interno = data.get("interno", "").strip()
-        clean_patente = data.get("patente", "").strip().upper()
         clean_marca = data.get("marca", "").strip()
         clean_modelo = data.get("modelo", "").strip()
         km_val = int(data.get("km_actual", 0))
@@ -385,6 +439,22 @@ class DatabaseManager:
         poliza_val = data.get("seguro_poliza", "")
         tarjeta_v = True if data.get("tarjeta_verde", True) else False
         manual_v = True if data.get("manual", True) else False
+
+        # Verificar si la unidad ya existe por patente normalizada para evitar duplicados
+        existing = self.get_vehicle_by_patente(clean_patente)
+        if existing:
+            self.update_vehicle(existing["id"], {
+                "interno": clean_interno or existing["interno"],
+                "marca": clean_marca or existing["marca"],
+                "modelo": clean_modelo or existing.get("modelo", ""),
+                "km_actual": max(km_val, int(existing.get("km_actual") or 0)),
+                "vtv_vencimiento": vtv_val or existing.get("vtv_vencimiento", ""),
+                "seguro_vencimiento": seg_val or existing.get("seguro_vencimiento", ""),
+                "seguro_poliza": poliza_val or existing.get("seguro_poliza", "")
+            })
+            return existing["id"]
+
+        v_id = str(uuid.uuid4())
 
         # Guardar en Supabase
         if self.use_supabase and self.supabase_client:
@@ -416,6 +486,53 @@ class DatabaseManager:
         conn.close()
         return v_id
 
+    def bulk_create_vehicles(self, vehicles_data: List[Dict[str, Any]]) -> Dict[str, Any]:
+        """
+        Inserta o actualiza un lote de vehículos (ej: provenientes de archivo Excel).
+        Retorna estadísticas de procesamiento.
+        """
+        created = 0
+        updated = 0
+        errors = []
+
+        for row in vehicles_data:
+            try:
+                patente_raw = row.get("patente", "")
+                clean_pat = normalize_patente(patente_raw)
+                if not clean_pat:
+                    errors.append(f"Fila omitida: patente vacía o inválida ({row})")
+                    continue
+
+                existing = self.get_vehicle_by_patente(clean_pat)
+                v_payload = {
+                    "interno": str(row.get("interno", "")).strip(),
+                    "patente": clean_pat,
+                    "marca": str(row.get("marca", "")).strip(),
+                    "modelo": str(row.get("modelo", "")).strip(),
+                    "km_actual": int(row.get("km_actual") or 0),
+                    "vtv_vencimiento": str(row.get("vtv_vencimiento", "")).strip(),
+                    "seguro_vencimiento": str(row.get("seguro_vencimiento", "")).strip(),
+                    "seguro_poliza": str(row.get("seguro_poliza", "")).strip(),
+                    "tarjeta_verde": True if row.get("tarjeta_verde", True) else False,
+                    "manual": True if row.get("manual", True) else False
+                }
+
+                if existing:
+                    self.update_vehicle(existing["id"], v_payload)
+                    updated += 1
+                else:
+                    self.create_vehicle(v_payload)
+                    created += 1
+            except Exception as e:
+                errors.append(f"Error procesando {row.get('patente', 'desconocido')}: {e}")
+
+        return {
+            "created": created,
+            "updated": updated,
+            "total_processed": created + updated,
+            "errors": errors
+        }
+
     def update_vehicle(self, vehicle_id: str, data: Dict[str, Any]) -> bool:
         update_payload = {}
         fields = []
@@ -423,6 +540,8 @@ class DatabaseManager:
         for k in ["interno", "patente", "marca", "modelo", "km_actual", "vtv_vencimiento", "seguro_vencimiento", "seguro_poliza", "tarjeta_verde", "manual"]:
             if k in data:
                 val = data[k]
+                if k == "patente":
+                    val = normalize_patente(str(val))
                 if k in ["tarjeta_verde", "manual"]:
                     val_bool = bool(val)
                     val_int = 1 if val else 0
@@ -435,9 +554,9 @@ class DatabaseManager:
                     fields.append(f"{k} = ?")
                     values.append(v_km)
                 else:
-                    update_payload[k] = val
+                    update_payload[k] = str(val).strip() if isinstance(val, str) else val
                     fields.append(f"{k} = ?")
-                    values.append(val)
+                    values.append(update_payload[k])
         if not update_payload:
             return False
 
@@ -680,6 +799,217 @@ class DatabaseManager:
             SET responsable_sitio_nombre = ?, responsable_sitio_firma_png = ?, status = 'aprobado'
             WHERE id = ?
         """, (responsible_name, signature_png, inspection_id))
+        conn.commit()
+        conn.close()
+        return True
+
+    # --- REPORTES RÁPIDOS Y DESVÍOS (Preventivos y Correctivos) ---
+    def save_quick_report(self, data: Dict[str, Any], photos: List[Dict[str, Any]] = None) -> str:
+        report_id = str(uuid.uuid4())
+        now = datetime.now()
+        clean_pat = normalize_patente(data.get("patente", ""))
+        fotos_json_str = json.dumps(photos or [])
+
+        report_record = {
+            "id": report_id,
+            "fecha": data.get("fecha", now.strftime("%Y-%m-%d")),
+            "fecha_hora": data.get("fecha_hora", now.strftime("%Y-%m-%d %H:%M:%S")),
+            "user_id": data.get("user_id", ""),
+            "user_name": data.get("user_name", ""),
+            "vehicle_id": data.get("vehicle_id", ""),
+            "interno": data.get("interno", "").strip(),
+            "patente": clean_pat,
+            "marca": data.get("marca", "").strip(),
+            "modelo": data.get("modelo", "").strip(),
+            "km": int(data.get("km", 0)),
+            "tipo": data.get("tipo", "correctivo").lower(),
+            "categoria": data.get("categoria", "General").strip(),
+            "descripcion": data.get("descripcion", "").strip(),
+            "fotos_json": fotos_json_str,
+            "firma_png": data.get("firma_png", ""),
+            "status": data.get("status", "pendiente"),
+            "resolucion_notas": "",
+            "resolucion_fecha": "",
+            "resolucion_user": ""
+        }
+
+        # 1. Supabase
+        if self.use_supabase and self.supabase_client:
+            try:
+                self.supabase_client.table("sullair_quick_reports").insert(report_record).execute()
+                if data.get("vehicle_id") and data.get("km"):
+                    self.supabase_client.table("sullair_vehicles").update({"km_actual": int(data["km"])}).eq("id", data["vehicle_id"]).execute()
+            except Exception as e:
+                print(f"Supabase save_quick_report error: {e}")
+
+        # 2. SQLite local
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+        cursor.execute("""
+            INSERT INTO sullair_quick_reports (
+                id, fecha, fecha_hora, user_id, user_name, vehicle_id,
+                interno, patente, marca, modelo, km, tipo, categoria,
+                descripcion, fotos_json, firma_png, status,
+                resolucion_notas, resolucion_fecha, resolucion_user
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """, tuple(report_record.values()))
+
+        if data.get("vehicle_id") and data.get("km"):
+            cursor.execute("UPDATE sullair_vehicles SET km_actual = MAX(km_actual, ?) WHERE id = ?", (int(data["km"]), data["vehicle_id"]))
+
+        conn.commit()
+        conn.close()
+        return report_id
+
+    def get_quick_reports(
+        self,
+        user_id: Optional[str] = None,
+        vehicle_id: Optional[str] = None,
+        tipo: Optional[str] = None,
+        status: Optional[str] = None,
+        search: Optional[str] = None
+    ) -> List[Dict[str, Any]]:
+        # 1. Supabase
+        if self.use_supabase and self.supabase_client:
+            try:
+                query = self.supabase_client.table("sullair_quick_reports").select("*")
+                if user_id:
+                    query = query.eq("user_id", user_id)
+                if vehicle_id:
+                    query = query.eq("vehicle_id", vehicle_id)
+                if tipo:
+                    query = query.eq("tipo", tipo)
+                if status:
+                    query = query.eq("status", status)
+                if search:
+                    query = query.or_(f"patente.ilike.%{search}%,interno.ilike.%{search}%,user_name.ilike.%{search}%,categoria.ilike.%{search}%,descripcion.ilike.%{search}%")
+                res = query.order("fecha_hora", desc=True).order("created_at", desc=True).execute()
+                if res.data is not None:
+                    # Parsear fotos_json
+                    results = []
+                    for r in res.data:
+                        r_dict = dict(r)
+                        if isinstance(r_dict.get("fotos_json"), str):
+                            try:
+                                r_dict["fotos"] = json.loads(r_dict["fotos_json"])
+                            except Exception:
+                                r_dict["fotos"] = []
+                        else:
+                            r_dict["fotos"] = r_dict.get("fotos_json") or []
+                        results.append(r_dict)
+                    return results
+            except Exception as e:
+                print(f"Supabase get_quick_reports fallback: {e}")
+
+        # 2. SQLite local
+        conn = sqlite3.connect(DB_FILE)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+
+        query = "SELECT * FROM sullair_quick_reports WHERE 1=1"
+        params = []
+        if user_id:
+            query += " AND user_id = ?"
+            params.append(user_id)
+        if vehicle_id:
+            query += " AND vehicle_id = ?"
+            params.append(vehicle_id)
+        if tipo:
+            query += " AND tipo = ?"
+            params.append(tipo)
+        if status:
+            query += " AND status = ?"
+            params.append(status)
+        if search:
+            query += " AND (patente LIKE ? OR interno LIKE ? OR user_name LIKE ? OR categoria LIKE ? OR descripcion LIKE ?)"
+            s_param = f"%{search}%"
+            params.extend([s_param, s_param, s_param, s_param, s_param])
+
+        query += " ORDER BY fecha_hora DESC, created_at DESC"
+        cursor.execute(query, params)
+        rows = cursor.fetchall()
+        conn.close()
+
+        results = []
+        for row in rows:
+            d = dict(row)
+            if isinstance(d.get("fotos_json"), str):
+                try:
+                    d["fotos"] = json.loads(d["fotos_json"])
+                except Exception:
+                    d["fotos"] = []
+            else:
+                d["fotos"] = []
+            results.append(d)
+        return results
+
+    def get_quick_report_by_id(self, report_id: str) -> Optional[Dict[str, Any]]:
+        if self.use_supabase and self.supabase_client:
+            try:
+                res = self.supabase_client.table("sullair_quick_reports").select("*").eq("id", report_id).execute()
+                if res.data and len(res.data) > 0:
+                    d = res.data[0]
+                    if isinstance(d.get("fotos_json"), str):
+                        try:
+                            d["fotos"] = json.loads(d["fotos_json"])
+                        except Exception:
+                            d["fotos"] = []
+                    return d
+            except Exception as e:
+                print(f"Supabase get_quick_report_by_id fallback: {e}")
+
+        conn = sqlite3.connect(DB_FILE)
+        conn.row_factory = sqlite3.Row
+        cursor = conn.cursor()
+        cursor.execute("SELECT * FROM sullair_quick_reports WHERE id = ?", (report_id,))
+        row = cursor.fetchone()
+        conn.close()
+        if not row:
+            return None
+        d = dict(row)
+        if isinstance(d.get("fotos_json"), str):
+            try:
+                d["fotos"] = json.loads(d["fotos_json"])
+            except Exception:
+                d["fotos"] = []
+        return d
+
+    def update_quick_report_status(self, report_id: str, status: str, notes: str = "", user_name: str = "") -> bool:
+        now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        update_payload = {
+            "status": status,
+            "resolucion_notas": notes,
+            "resolucion_fecha": now_str,
+            "resolucion_user": user_name
+        }
+
+        if self.use_supabase and self.supabase_client:
+            try:
+                self.supabase_client.table("sullair_quick_reports").update(update_payload).eq("id", report_id).execute()
+            except Exception as e:
+                print(f"Supabase update_quick_report_status error: {e}")
+
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+        cursor.execute("""
+            UPDATE sullair_quick_reports
+            SET status = ?, resolucion_notas = ?, resolucion_fecha = ?, resolucion_user = ?
+            WHERE id = ?
+        """, (status, notes, now_str, user_name, report_id))
+        conn.commit()
+        conn.close()
+        return True
+
+    def delete_quick_report(self, report_id: str) -> bool:
+        if self.use_supabase and self.supabase_client:
+            try:
+                self.supabase_client.table("sullair_quick_reports").delete().eq("id", report_id).execute()
+            except Exception as e:
+                print(f"Supabase delete_quick_report error: {e}")
+
+        conn = sqlite3.connect(DB_FILE)
+        cursor = conn.cursor()
+        cursor.execute("DELETE FROM sullair_quick_reports WHERE id = ?", (report_id,))
         conn.commit()
         conn.close()
         return True

@@ -26,6 +26,7 @@ if os.path.exists(css_path):
 from database.connection import get_db
 from modules.auth import init_auth_state, login_user, logout_user, get_current_user, is_authenticated, ROLE_NAMES
 from modules.checklist_view import render_checklist_view
+from modules.quick_report_view import render_quick_report_view
 from modules.dashboard_view import render_dashboard_view
 from modules.history_view import render_history_view
 from modules.admin_view import render_admin_view, render_profile_view
@@ -99,20 +100,22 @@ def main():
 
     # --- NAVEGACIÓN SEGÚN ROL ---
     if role == "comercial":
-        nav_options = ["📋 Nueva Inspección", "📚 Mi Historial", "👤 Mi Perfil y Firma"]
+        nav_options = ["📋 Nueva Inspección", "⚡ Reporte Rápido", "📚 Mi Historial", "👤 Mi Perfil y Firma"]
+    elif role == "inspector_generico":
+        nav_options = ["📋 Cargar Inspección", "⚡ Reporte Rápido", "📚 Historial de Inspecciones", "👤 Mi Perfil y Firma"]
     elif role in ["gestor_cass", "responsable_flota"]:
-        nav_options = ["📊 Dashboard CASS", "📋 Cargar Inspección", "📚 Historial de Flota", "👤 Mi Perfil y Firma"]
+        nav_options = ["📊 Dashboard CASS", "📋 Cargar Inspección", "⚡ Reporte Rápido", "📚 Historial de Flota", "👤 Mi Perfil y Firma"]
     else:  # admin
-        nav_options = ["📊 Dashboard CASS", "📋 Cargar Inspección", "📚 Historial de Flota", "⚙️ Administración", "👤 Mi Perfil y Firma"]
+        nav_options = ["📊 Dashboard CASS", "📋 Cargar Inspección", "⚡ Reporte Rápido", "📚 Historial de Flota", "⚙️ Administración", "👤 Mi Perfil y Firma"]
 
     # Redirección programática si viene de confirmación de envío
     default_nav_idx = 0
     if st.session_state.get("nav_redirect") == "historial":
         del st.session_state["nav_redirect"]
-        if role == "comercial":
-            default_nav_idx = 1
-        else:
+        if role in ["comercial", "inspector_generico"]:
             default_nav_idx = 2
+        else:
+            default_nav_idx = 3
 
     # Barra lateral / Selector de vista
     with st.sidebar:
@@ -123,7 +126,7 @@ def main():
         st.markdown(f"**Conectado como:**")
         st.markdown(f"👤 `{user['name']}`")
         st.markdown(f"🏷️ `{ROLE_NAMES.get(role, role)}`")
-        if user.get("assigned_vehicle_id"):
+        if user.get("assigned_vehicle_id") and role != "inspector_generico":
             db = get_db()
             v = db.get_vehicle_by_id(user["assigned_vehicle_id"])
             if v:
@@ -132,9 +135,11 @@ def main():
     # --- RENDERIZADO DE VISTA SELECCIONADA ---
     if selected_nav in ["📋 Nueva Inspección", "📋 Cargar Inspección"]:
         render_checklist_view(user)
+    elif selected_nav == "⚡ Reporte Rápido":
+        render_quick_report_view(user)
     elif selected_nav == "📊 Dashboard CASS":
         render_dashboard_view(user)
-    elif selected_nav in ["📚 Mi Historial", "📚 Historial de Flota"]:
+    elif selected_nav in ["📚 Mi Historial", "📚 Historial de Flota", "📚 Historial de Inspecciones"]:
         render_history_view(user)
     elif selected_nav == "⚙️ Administración":
         render_admin_view(user)

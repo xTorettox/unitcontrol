@@ -11,6 +11,7 @@ from PIL import Image, ImageDraw, ImageFont
 from database.connection import get_db
 from modules.pdf_generator import SECTIONS_STRUCTURE, generate_sullair_pdf
 from modules.email_notifier import send_inspection_email
+from modules.validators import normalize_patente, validate_patente_detailed
 
 
 def sanitize_filename(filename: str) -> str:
@@ -287,10 +288,48 @@ def render_checklist_view(user: dict):
                     st.session_state["nav_redirect"] = "historial"
                     st.rerun()
 
-        # Detener la ejecución aquí para NO mostrar el formulario duplicado abajo
         return
 
     # FORMULARIO DE CARGA DE INSPECCIÓN
+    is_generic_inspector = user.get("role") == "inspector_generico"
+    draft_key = f"fssa106_draft_{user['id']}"
+    saved_draft = st.session_state.get(draft_key)
+
+    # Banner de recuperación de borrador si existe uno guardado no finalizado
+    if saved_draft and not st.session_state.get("_draft_restored") and not st.session_state.get("last_submission"):
+        st.markdown(
+            f"""
+            <div style="background-color: #FEF3C7; border: 2px solid #F59E0B; border-radius: 8px; padding: 14px 18px; margin-bottom: 20px;">
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <span style="font-size: 1.3rem;">⚠️</span>
+                    <strong style="color: #92400E; font-size: 1.05rem;">Borrador de Inspección No Finalizada Detectado</strong>
+                </div>
+                <p style="margin: 6px 0 10px 0; color: #78350F; font-size: 0.95rem;">
+                    Se encontró una inspección previa en progreso para la unidad <strong>{saved_draft.get('interno', 'S/D')}</strong> ({saved_draft.get('patente', 'S/D')}) del {saved_draft.get('fecha', '')}. ¿Deseas restaurar tus respuestas o comenzar de cero?
+                </p>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
+        c_dr1, c_dr2 = st.columns([1, 1])
+        with c_dr1:
+            if st.button("📥 Restaurar Borrador", type="primary", use_container_width=True, key="btn_restore_draft"):
+                for k, val in saved_draft.get("answers", {}).items():
+                    st.session_state[k] = val
+                if saved_draft.get("observaciones"):
+                    st.session_state[f"insp_observaciones_{form_ver}"] = saved_draft["observaciones"]
+                if saved_draft.get("custom_name"):
+                    st.session_state[f"insp_custom_name_{form_ver}"] = saved_draft["custom_name"]
+                st.session_state["_draft_restored"] = True
+                st.toast("✅ ¡Borrador restaurado correctamente!", icon="📥")
+                st.rerun()
+        with c_dr2:
+            if st.button("🗑️ Descartar Borrador y Empezar de Nuevo", use_container_width=True, key="btn_discard_draft"):
+                st.session_state.pop(draft_key, None)
+                st.session_state.pop("_draft_restored", None)
+                st.toast("🗑️ Borrador descartado.", icon="🗑️")
+                st.rerun()
+
     st.markdown("""
     <style>
     /* Segmented Control - Formato limpio para opciones con indicador cromático */
@@ -345,7 +384,7 @@ def render_checklist_view(user: dict):
     # 1. DATOS DEL VEHÍCULO Y CABECERA
     vehicles = db.get_vehicles()
     assigned_v = None
-    if user.get("assigned_vehicle_id"):
+    if user.get("assigned_vehicle_id") and not is_generic_inspector:
         assigned_v = db.get_vehicle_by_id(user["assigned_vehicle_id"])
 
     is_override = st.session_state.get("mode_cargar_otro_vehiculo", False)
@@ -548,13 +587,16 @@ def render_checklist_view(user: dict):
                 with col_seg2:
                     seguro_venc_val = st.date_input("Vencimiento Seguro", value=def_seg_date, key=f"doc_seguro_venc_{form_ver}")
 
-            # Checkbox de asignación predeterminada
-            set_as_default = st.checkbox(
-                "📌 Guardar y recordar este vehículo como predeterminado para mi usuario",
-                value=True if not assigned_v else False,
-                key=f"chk_default_veh_{form_ver}",
-                help="Si lo marcás, la próxima vez que ingreses con tu usuario se precargará este vehículo automáticamente."
-            )
+            # Checkbox de asignación predeterminada (no aplicable a inspector genérico)
+            if not is_generic_inspector:
+                set_as_default = st.checkbox(
+                    "📌 Guardar y recordar este vehículo como predeterminado para mi usuario",
+                    value=True if not assigned_v else False,
+                    key=f"chk_default_veh_{form_ver}",
+                    help="Si lo marcás, la próxima vez que ingreses con tu usuario se precargará este vehículo automáticamente."
+                )
+            else:
+                set_as_default = False
             sel_v_id = matched_v["id"] if matched_v else None
 
     # 2. CHECKLIST INTERACTIVO (Sin valor por defecto para exigir llenado a conciencia)
@@ -751,28 +793,40 @@ def render_checklist_view(user: dict):
     
     col_sig1, col_sig2 = st.columns([1, 1])
     with col_sig1:
-        st.markdown(f"**Inspector responsable:** `{user.get('name', 'Usuario')}`")
+        if is_generic_inspector:
+            inspector_name_val = st.text_input(
+                "Nombre y Apellido del Inspector / Operario de Turno *",
+                value=st.session_state.get(f"insp_custom_name_{form_ver}", ""),
+                placeholder="Ej: Juan Pérez - Taller Central",
+                key=f"insp_custom_name_{form_ver}",
+                help="Al tratarse de un perfil genérico, indique su nombre y apellido real para la firma oficial."
+            )
+        else:
+            inspector_name_val = user.get("name", "Inspector")
+            st.markdown(f"**Inspector responsable:** `{inspector_name_val}`")
+
         sig_options = [
             "🛡️ Firma digital certificada (Automática)",
             "📁 Subir archivo de firma (PNG / JPG)"
         ]
-        if user.get("signature_png"):
+        if user.get("signature_png") and not is_generic_inspector:
             sig_options.insert(0, "⭐ Usar mi firma guardada en mi perfil")
         sig_options.append("✏️ Dibujar firma táctil / mouse")
         
         selected_sig_mode = st.radio("Método de firma para este reporte:", options=sig_options, key=f"sig_mode_{form_ver}")
 
     final_realizo_sig_b64 = ""
+    final_inspector_display = inspector_name_val.strip() if inspector_name_val.strip() else user.get("name", "Inspector")
 
     with col_sig2:
-        if "guardada" in selected_sig_mode and user.get("signature_png"):
+        if "guardada" in selected_sig_mode and user.get("signature_png") and not is_generic_inspector:
             st.info("Utilizando firma registrada en tu perfil de usuario:")
             st.image(f"data:image/png;base64,{user['signature_png']}", width=220)
             final_realizo_sig_b64 = user["signature_png"]
             
-        elif "certificada" in selected_sig_mode:
+        elif "certificada" in selected_sig_mode or not selected_sig_mode:
             st.success("✅ Firma digital certificada generada para este reporte:")
-            cert_sig_b64 = create_digital_signature_stamp(user.get("name", "Inspector"), datetime.now().strftime("%d/%m/%Y %H:%M"))
+            cert_sig_b64 = create_digital_signature_stamp(final_inspector_display, datetime.now().strftime("%d/%m/%Y %H:%M"))
             st.image(f"data:image/png;base64,{cert_sig_b64}", width=280)
             final_realizo_sig_b64 = cert_sig_b64
             
@@ -781,7 +835,7 @@ def render_checklist_view(user: dict):
             if sig_upload:
                 final_realizo_sig_b64 = base64.b64encode(sig_upload.getvalue()).decode("utf-8")
                 st.image(sig_upload, width=180, caption="Firma cargada")
-                if st.checkbox("Guardar esta firma en mi perfil para futuras inspecciones", key=f"save_sig_chk_{form_ver}"):
+                if not is_generic_inspector and st.checkbox("Guardar esta firma en mi perfil para futuras inspecciones", key=f"save_sig_chk_{form_ver}"):
                     db.update_user(user["id"], {"signature_png": final_realizo_sig_b64})
                     user["signature_png"] = final_realizo_sig_b64
                     st.success("¡Firma guardada en tu perfil con éxito!")
@@ -815,10 +869,26 @@ def render_checklist_view(user: dict):
                         print(f"Canvas info: {ce}")
             except Exception as e:
                 st.warning("El módulo de dibujo táctil no está disponible en este navegador. Se aplicará firma digital certificada.")
-                final_realizo_sig_b64 = create_digital_signature_stamp(user.get("name", "Inspector"), datetime.now().strftime("%d/%m/%Y %H:%M"))
+                final_realizo_sig_b64 = create_digital_signature_stamp(final_inspector_display, datetime.now().strftime("%d/%m/%Y %H:%M"))
 
     if not final_realizo_sig_b64:
-        final_realizo_sig_b64 = create_digital_signature_stamp(user.get("name", "Inspector"), datetime.now().strftime("%d/%m/%Y %H:%M"))
+        final_realizo_sig_b64 = create_digital_signature_stamp(final_inspector_display, datetime.now().strftime("%d/%m/%Y %H:%M"))
+
+    # Guardar borrador en session_state automáticamente para recuperación ante cierre inesperado
+    answers_dict = {}
+    for it in checklist_results:
+        k_ans = f"chk_{form_ver}_{it['section']}_{it['item_name']}"
+        if k_ans in st.session_state and st.session_state[k_ans]:
+            answers_dict[k_ans] = st.session_state[k_ans]
+
+    st.session_state[draft_key] = {
+        "interno": interno_val,
+        "patente": patente_val,
+        "fecha": fecha_val.strftime("%d/%m/%Y"),
+        "answers": answers_dict,
+        "observaciones": observaciones_val,
+        "custom_name": inspector_name_val if is_generic_inspector else ""
+    }
 
     # 5. BOTÓN DE ENVÍO Y GENERACIÓN DE REPORTE
     st.markdown("---")
@@ -856,9 +926,21 @@ def render_checklist_view(user: dict):
             st.toast("⚠️ Complete los datos del vehículo.", icon="⚠️")
             return
 
-        # Validación 1.1: Kilometraje >= último registrado
-        clean_pat = patente_val.strip().upper()
-        existing_veh = next((v for v in db.get_vehicles() if v["patente"].upper() == clean_pat), None)
+        # Validación 1.1: Patente legal
+        is_pat_ok, clean_pat, err_pat = validate_patente_detailed(patente_val)
+        if not is_pat_ok:
+            st.error(f"⚠️ {err_pat}")
+            st.toast(f"⚠️ Patente inválida: {err_pat}", icon="⚠️")
+            return
+
+        # Validación 1.2: Nombre de inspector genérico
+        if is_generic_inspector and not inspector_name_val.strip():
+            st.error("⚠️ Debe ingresar su Nombre y Apellido en el campo de Inspector responsable.")
+            st.toast("⚠️ Ingrese su nombre de inspector.", icon="⚠️")
+            return
+
+        # Validación 1.3: Kilometraje >= último registrado
+        existing_veh = db.get_vehicle_by_patente(clean_pat)
         last_km = int(existing_veh.get("km_actual") or 0) if existing_veh else 0
         if int(km_val) < last_km:
             st.error(f"⚠️ El kilometraje ingresado ({int(km_val):,} km) no puede ser menor al último kilometraje registrado ({last_km:,} km) para la unidad {interno_val} ({clean_pat}).")
@@ -873,9 +955,6 @@ def render_checklist_view(user: dict):
 
         with st.spinner("💾 Guardando inspección en base de datos Supabase y despachando correos automáticos..."):
             # 1. Crear o actualizar vehículo en Supabase
-            clean_pat = patente_val.strip().upper()
-            existing_veh = next((v for v in db.get_vehicles() if v["patente"].upper() == clean_pat), None)
-            
             veh_payload = {
                 "interno": interno_val.strip(),
                 "patente": clean_pat,
@@ -888,14 +967,10 @@ def render_checklist_view(user: dict):
                 "manual": manual_val == "SI"
             }
 
-            if existing_veh:
-                db.update_vehicle(existing_veh["id"], veh_payload)
-                final_veh_id = existing_veh["id"]
-            else:
-                final_veh_id = db.create_vehicle(veh_payload)
+            final_veh_id = db.create_vehicle(veh_payload)
 
-            # Si se eligió recordar como predeterminado
-            if set_as_default:
+            # Si se eligió recordar como predeterminado (solo para comerciales regulares)
+            if set_as_default and not is_generic_inspector:
                 db.update_user(user["id"], {"assigned_vehicle_id": final_veh_id})
                 user["assigned_vehicle_id"] = final_veh_id
                 st.session_state["user"] = user
@@ -907,7 +982,7 @@ def render_checklist_view(user: dict):
                 "fecha": fecha_val.strftime("%Y-%m-%d"),
                 "mes_periodo": fecha_val.strftime("%Y-%m"),
                 "user_id": user["id"],
-                "user_name": user["name"],
+                "user_name": final_inspector_display,
                 "vehicle_id": final_veh_id,
                 "interno": interno_val.strip(),
                 "patente": clean_pat,
@@ -921,7 +996,7 @@ def render_checklist_view(user: dict):
                 "seguro_si_no": seguro_val,
                 "seguro_vencimiento": seguro_venc_val.strftime("%d/%m/%Y"),
                 "observaciones": observaciones_val,
-                "realizo_nombre": user["name"],
+                "realizo_nombre": final_inspector_display,
                 "user_email": user.get("email", ""),
                 "realizo_firma_png": final_realizo_sig_b64,
                 "responsable_sitio_nombre": "",
@@ -934,7 +1009,11 @@ def render_checklist_view(user: dict):
             # 3. Guardar en Base de Datos Supabase
             insp_id = db.save_inspection(inspection_payload, checklist_results, uploaded_photos)
 
-            # 4. Generar PDF oficial en memoria
+            # 4. Limpiar borrador guardado al completarse exitosamente
+            st.session_state.pop(draft_key, None)
+            st.session_state.pop("_draft_restored", None)
+
+            # 5. Generar PDF oficial en memoria
             clean_pat_file = sanitize_filename(clean_pat).replace(".pdf", "")
             clean_date_str = fecha_val.strftime('%Y%m%d')
             pdf_filename = f"FSSA106_{clean_pat_file}_{clean_date_str}_{insp_id[:8]}.pdf"

@@ -83,7 +83,32 @@ CREATE TABLE IF NOT EXISTS sullair_inspection_photos (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
 );
 
--- 6. TABLA DE CONFIGURACIONES GENERALES Y SMTP
+-- 6. TABLA DE REPORTES RÁPIDOS Y DESVÍOS (Preventivos y Correctivos)
+CREATE TABLE IF NOT EXISTS sullair_quick_reports (
+    id TEXT PRIMARY KEY,
+    fecha TEXT NOT NULL,
+    fecha_hora TEXT NOT NULL,
+    user_id TEXT NOT NULL,
+    user_name TEXT NOT NULL,
+    vehicle_id TEXT,
+    interno TEXT NOT NULL,
+    patente TEXT NOT NULL,
+    marca TEXT NOT NULL,
+    modelo TEXT NOT NULL,
+    km INTEGER NOT NULL DEFAULT 0,
+    tipo TEXT NOT NULL DEFAULT 'correctivo', -- 'preventivo', 'correctivo'
+    categoria TEXT NOT NULL,
+    descripcion TEXT NOT NULL,
+    fotos_json TEXT DEFAULT '[]',
+    firma_png TEXT,
+    status TEXT DEFAULT 'pendiente', -- 'pendiente', 'en_tratamiento', 'resuelto'
+    resolucion_notas TEXT,
+    resolucion_fecha TEXT,
+    resolucion_user TEXT,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+-- 7. TABLA DE CONFIGURACIONES GENERALES Y SMTP
 CREATE TABLE IF NOT EXISTS sullair_settings (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL,
@@ -96,6 +121,7 @@ ALTER TABLE sullair_users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sullair_inspections ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sullair_inspection_items ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sullair_inspection_photos ENABLE ROW LEVEL SECURITY;
+ALTER TABLE sullair_quick_reports ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sullair_settings ENABLE ROW LEVEL SECURITY;
 
 -- Políticas de acceso anónimo / autenticado

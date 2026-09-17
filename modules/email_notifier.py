@@ -267,3 +267,120 @@ def send_inspection_email(
     except Exception as e:
         print(f"[Notificación por Email] Error enviando correo: {e}")
         return False
+
+
+def send_quick_report_email(report_data: Dict[str, Any], recipients: List[str]) -> bool:
+    """Envía notificación por correo cuando se carga un Reporte Rápido / Desvío."""
+    cfg = get_effective_smtp_config()
+    smtp_server = cfg.get("smtp_server")
+    smtp_port = int(cfg.get("smtp_port") or 587)
+    smtp_user = cfg.get("smtp_user")
+    smtp_password = cfg.get("smtp_password")
+    smtp_from = cfg.get("smtp_from") or smtp_user
+    sender_name = cfg.get("sender_name") or "Sullair Argentina - Flota"
+    use_tls = cfg.get("use_tls", True)
+
+    if not smtp_server or not smtp_user or not smtp_password:
+        return False
+
+    clean_recipients = [r.strip().lower() for r in recipients if r and "@" in r]
+    if not clean_recipients:
+        return False
+
+    try:
+        msg = MIMEMultipart()
+        msg["From"] = f"{sender_name} <{smtp_from}>"
+        msg["To"] = ", ".join(clean_recipients)
+        
+        tipo_str = report_data.get("tipo", "correctivo").upper()
+        badge_color = "#dc2626" if "CORRECTIVO" in tipo_str else "#0284c7"
+        
+        msg["Subject"] = f"⚡ [{tipo_str}] Desvío Vehicular: {report_data.get('interno')} ({report_data.get('patente')}) - {report_data.get('categoria')}"
+
+        html_body = f"""
+        <html>
+        <body style="font-family: Arial, sans-serif; color: #1e293b; background-color: #f8fafc; padding: 20px;">
+            <div style="max-width: 650px; margin: 0 auto; background: #ffffff; border-radius: 8px; border: 1px solid #e2e8f0; overflow: hidden; box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1);">
+                <div style="background-color: #00853E; padding: 18px 24px; color: #ffffff;">
+                    <h2 style="margin: 0; font-size: 1.3rem;">SULLAIR ARGENTINA - CONTROL DE FLOTA</h2>
+                    <p style="margin: 4px 0 0 0; opacity: 0.9; font-size: 0.85rem;">Aviso de Reporte Rápido / Desvío Vehicular</p>
+                </div>
+                <div style="padding: 24px;">
+                    <div style="display: inline-block; background-color: {badge_color}; color: #ffffff; padding: 4px 12px; border-radius: 20px; font-weight: bold; font-size: 0.85rem; margin-bottom: 12px;">
+                        TIPO: {tipo_str}
+                    </div>
+                    <h3 style="color: #005A2A; margin-top: 0;">Nuevo Desvío Registrado</h3>
+                    <p>Se ha generado un nuevo reporte rápido con el siguiente detalle:</p>
+                    
+                    <table style="width: 100%; border-collapse: collapse; margin: 15px 0;">
+                        <tr style="background-color: #f8fafc;">
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Unidad / Interno:</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{report_data.get('interno')}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Patente:</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{report_data.get('patente')}</td>
+                        </tr>
+                        <tr style="background-color: #f8fafc;">
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Vehículo:</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{report_data.get('marca')} {report_data.get('modelo')}</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Categoría del Desvío:</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">{report_data.get('categoria')}</td>
+                        </tr>
+                        <tr style="background-color: #f8fafc;">
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Kilometraje Actual:</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{int(report_data.get('km', 0)):,} km</td>
+                        </tr>
+                        <tr>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Inspector / Reportante:</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{report_data.get('user_name')}</td>
+                        </tr>
+                        <tr style="background-color: #f8fafc;">
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Fecha y Hora:</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{report_data.get('fecha_hora', report_data.get('fecha'))}</td>
+                        </tr>
+                    </table>
+
+                    <div style="background-color: #fef2f2; border-left: 4px solid {badge_color}; padding: 12px 16px; margin: 15px 0; border-radius: 4px;">
+                        <strong style="color: #991b1b;">Descripción del Problema:</strong>
+                        <p style="margin: 6px 0 0 0; color: #334155; white-space: pre-line;">{report_data.get('descripcion')}</p>
+                    </div>
+
+                    <div style="background-color: #f0fdf4; border: 1px solid #86efac; border-radius: 8px; padding: 16px; margin: 22px 0; text-align: center;">
+                        <p style="margin: 0 0 10px 0; font-size: 0.95rem; color: #166534; font-weight: 600;">
+                            Para ver el caso, fotos de evidencia y gestionar su resolución en la app:
+                        </p>
+                        <a href="https://control-vehicular.streamlit.app/" target="_blank"
+                           style="display: inline-block; background-color: #00853E; color: #ffffff !important; padding: 10px 22px; text-decoration: none !important; font-weight: bold; border-radius: 6px; font-size: 0.95rem; box-shadow: 0 2px 5px rgba(0,0,0,0.15);">
+                            🔗 Abrir Sistema de Control Vehicular
+                        </a>
+                    </div>
+                </div>
+                <div style="background-color: #f1f5f9; padding: 12px; text-align: center; font-size: 0.8rem; color: #64748b;">
+                    Sistema de Gestión de Flota - Sullair Argentina S.A.
+                </div>
+            </div>
+        </body>
+        </html>
+        """
+        msg.attach(MIMEText(html_body, "html"))
+
+        if smtp_port == 465:
+            server = smtplib.SMTP_SSL(smtp_server, smtp_port, timeout=12)
+        else:
+            server = smtplib.SMTP(smtp_server, smtp_port, timeout=12)
+            if use_tls:
+                server.starttls()
+
+        server.login(smtp_user, smtp_password)
+        server.sendmail(smtp_from, clean_recipients, msg.as_string())
+        server.quit()
+
+        print(f"[Notificación Desvío] Correo enviado a {clean_recipients}")
+        return True
+    except Exception as e:
+        print(f"[Notificación Desvío] Error enviando correo: {e}")
+        return False
+
