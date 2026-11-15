@@ -2,6 +2,7 @@ import streamlit as st
 import base64
 import pandas as pd
 import io
+import uuid
 from datetime import date, datetime
 
 from database.connection import get_db
@@ -187,26 +188,26 @@ def render_admin_view(current_user: dict):
         st.dataframe(pd.DataFrame(user_rows), use_container_width=True, hide_index=True)
 
         st.markdown("---")
-        st.markdown("### ➕ Crear Nuevo Usuario")
+        st.markdown("### ➕ Crear Perfil / Rol en SeguCheck")
+        st.caption("🔑 La contraseña de ingreso se gestiona desde **SullApps Hub (`admin.php`)**. Usá el correo `<usuario>@sullair.com.ar` coincidiendo con el `@usuario` de SullApps para que el rol se vincule automáticamente al ingresar por SSO.")
         with st.form("form_create_user"):
             c_u1, c_u2 = st.columns(2)
             with c_u1:
                 new_name = st.text_input("Nombre Completo *", placeholder="Ej: Juan Pérez")
-                new_email = st.text_input("Correo Electrónico *", placeholder="juan.perez@sullair.com.ar")
+                new_email = st.text_input("Correo Electrónico (debe coincidir con @usuario) *", placeholder="jperez@sullair.com.ar")
+            with c_u2:
                 new_role = st.selectbox(
                     "Rol en el Sistema *",
                     options=role_options_list,
                     format_func=lambda x: ROLE_NAMES.get(x, x)
                 )
-            with c_u2:
-                new_pass = st.text_input("Contraseña Temporal *", type="password")
                 veh_select_opts = ["(Sin vehículo asignado)"] + [f"{v['interno']} - {v['patente']} ({v['marca']})" for v in vehicles]
                 new_veh_choice = st.selectbox("Vehículo Asignado por Defecto", options=veh_select_opts)
 
-            submitted_user = st.form_submit_button("Crear Usuario", type="primary", use_container_width=True)
+            submitted_user = st.form_submit_button("Crear Perfil en SeguCheck", type="primary", use_container_width=True)
             if submitted_user:
-                if not new_name or not new_email or not new_pass:
-                    st.error("Por favor complete todos los campos obligatorios.")
+                if not new_name or not new_email:
+                    st.error("Por favor complete el Nombre Completo y el Correo Electrónico.")
                 else:
                     chosen_v_id = None
                     if new_veh_choice != "(Sin vehículo asignado)":
@@ -217,14 +218,15 @@ def render_admin_view(current_user: dict):
                                 break
 
                     try:
+                        # La columna password_hash de SQL requiere valor no nulo; el login real ocurre por SSO SullApps
                         uid = db.create_user(
                             email=new_email,
                             name=new_name,
                             role=new_role,
-                            password=new_pass,
+                            password=uuid.uuid4().hex,
                             assigned_vehicle_id=chosen_v_id
                         )
-                        st.success(f"¡Usuario '{new_name}' creado exitosamente!")
+                        st.success(f"¡Perfil '{new_name}' creado exitosamente! Al ingresar vía SullApps tomará su rol asignado.")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Error creando usuario: {e}")
@@ -248,7 +250,7 @@ def render_admin_view(current_user: dict):
                         format_func=lambda x: ROLE_NAMES.get(x, x),
                         key="edit_role"
                     )
-                    edit_pass = st.text_input("Nueva Contraseña (dejar vacío para no cambiar)", type="password", key="edit_pass")
+                    st.caption("🔒 Contraseña administrada únicamente vía SullApps SSO.")
                 with col_m2:
                     curr_veh_idx = 0
                     if target_user.get("assigned_vehicle_id") and target_user["assigned_vehicle_id"] in veh_dict:
@@ -263,8 +265,6 @@ def render_admin_view(current_user: dict):
                 with col_btn1:
                     if st.button("💾 Guardar Cambios en Usuario", key="btn_save_user_edit", type="primary", use_container_width=True):
                         update_dict = {"role": edit_role}
-                        if edit_pass:
-                            update_dict["password"] = edit_pass
                         if edit_veh != "(Sin vehículo asignado)":
                             pat = edit_veh.split("-")[1].split("(")[0].strip()
                             for v in vehicles:

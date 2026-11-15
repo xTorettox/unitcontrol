@@ -17,9 +17,10 @@ from sullapps_ui import (
 )
 
 # Configuración de página
+_SEGUCHECK_ICON = os.path.join(_app_dir, "assets", "logo_segucheck_mini.png")
 st.set_page_config(
-    page_title="Sullair Argentina - Control de Unidades",
-    page_icon="🚗",
+    page_title="SeguCheck | Control de Unidades - Sullair",
+    page_icon=_SEGUCHECK_ICON if os.path.exists(_SEGUCHECK_ICON) else "🚗",
     layout="wide",
     initial_sidebar_state="auto"
 )
@@ -54,10 +55,16 @@ def main():
 
     # --- ENCABEZADO SUPERIOR ---
     logo_path = os.path.join(os.path.dirname(__file__), "assets", "logo_sullair.png")
-    c_h1, c_h2, c_h3 = st.columns([1, 2, 1])
+    segucheck_logo_path = os.path.join(os.path.dirname(__file__), "assets", "logo_segucheck_full.png")
+    c_h1, c_h2, c_h3 = st.columns([1.3, 1.7, 1])
     with c_h1:
-        if os.path.exists(logo_path):
-            st.image(logo_path, width=220)
+        b_col1, b_col2 = st.columns([1, 1.2])
+        with b_col1:
+            if os.path.exists(logo_path):
+                st.image(logo_path, width=155)
+        with b_col2:
+            if os.path.exists(segucheck_logo_path):
+                st.image(segucheck_logo_path, width=175)
     with c_h2:
         st.markdown(
             f"""
