@@ -8,6 +8,13 @@ if _app_dir not in sys.path:
 
 import streamlit as st
 from PIL import Image
+from sullapps_ui import (
+    inject_custom_css,
+    verify_sullapps_sso,
+    render_sullapps_portal_notice,
+    sullapps_spinner,
+    celebrate_success,
+)
 
 # Configuración de página
 st.set_page_config(
@@ -16,6 +23,7 @@ st.set_page_config(
     layout="wide",
     initial_sidebar_state="auto"
 )
+inject_custom_css()
 
 # Cargar estilos CSS personalizados
 css_path = os.path.join(_app_dir, "assets", "style.css")
@@ -24,7 +32,7 @@ if os.path.exists(css_path):
         st.markdown(f"<style>{f.read()}</style>", unsafe_allow_html=True)
 
 from database.connection import get_db
-from modules.auth import init_auth_state, login_user, logout_user, get_current_user, is_authenticated, ROLE_NAMES
+from modules.auth import init_auth_state, logout_user, get_current_user, is_authenticated, ROLE_NAMES
 from modules.checklist_view import render_checklist_view
 from modules.quick_report_view import render_quick_report_view
 from modules.dashboard_view import render_dashboard_view
@@ -32,45 +40,13 @@ from modules.history_view import render_history_view
 from modules.admin_view import render_admin_view, render_profile_view
 
 
-def render_login_screen():
-    # Logo e Identidad Sullair
-    logo_path = os.path.join(os.path.dirname(__file__), "assets", "logo_sullair.png")
-    c_l1, c_l2, c_l3 = st.columns([1, 1.3, 1])
-    with c_l2:
-        if os.path.exists(logo_path):
-            st.image(logo_path, use_container_width=True)
-        else:
-            st.markdown("<h1 style='text-align: center; color: #00853E;'>SULLAIR ARGENTINA</h1>", unsafe_allow_html=True)
-
-        st.markdown(
-            """
-            <div style="text-align: center; margin-bottom: 25px;">
-                <h3 style="margin: 0; color: #1F2937;">Control de Vehículos (FSSA 106)</h3>
-                <p style="color: #6B7280; font-size: 0.95rem;">Sistema de reporte de inspección de flota ٠ CASS</p>
-            </div>
-            """,
-            unsafe_allow_html=True
-        )
-
-        with st.container():
-            with st.form("login_form"):
-                email_input = st.text_input("Usuario", placeholder="usuario")
-                password_input = st.text_input("Contraseña", type="password", placeholder="••••••••")
-                submit_login = st.form_submit_button("Ingresar al Sistema", type="primary", use_container_width=True)
-
-                if submit_login:
-                    if login_user(email_input, password_input):
-                        st.success("¡Bienvenido!")
-                        st.rerun()
-                    else:
-                        st.error("Credenciales incorrectas. Verifique su usuario y contraseña.")
-
-
 def main():
+    sso_identity = verify_sullapps_sso()
     init_auth_state()
 
-    if not is_authenticated():
-        render_login_screen()
+    if not sso_identity or not is_authenticated():
+        render_sullapps_portal_notice(app_slug="segucheck")
+        st.stop()
         return
 
     user = get_current_user()
@@ -93,8 +69,16 @@ def main():
             unsafe_allow_html=True
         )
     with c_h3:
-        if st.button("🚪 Cerrar Sesión", use_container_width=True):
-            logout_user()
+        st.markdown(
+            f"""
+            <div style="text-align: right; padding-top: 8px;">
+                <span style="background: #E6F4EA; color: #006837; border: 1px solid #BBF7D0; padding: 4px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700;">
+                    🔐 SSO SullApps (@{user.get('username', 'usuario')})
+                </span>
+            </div>
+            """,
+            unsafe_allow_html=True
+        )
 
     st.markdown("---")
 

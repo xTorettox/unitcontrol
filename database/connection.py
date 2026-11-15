@@ -202,14 +202,12 @@ class DatabaseManager:
         except Exception:
             pass
 
-        # 2. Cuentas principales requeridas:
-        # - fcendra (admin, clave C4n1ch3r1426)
-        # - ltoto (Lourdes Toto, gestor_cass, clave esmeralda26)
-        # - inspector (Inspector Genérico / Multiusuario, clave sullair2026)
+        # 2. Cuentas principales requeridas (autenticación real vía SullApps SSO):
+        seed_pwd = os.environ.get("SEGUCHECK_SEED_PASSWORD") or uuid.uuid4().hex
         user_seeds = [
-            ("fcendra@sullair.com.ar", "Federico Cendra", "admin", "C4n1ch3r1426", None),
-            ("ltoto@sullair.com.ar", "Lourdes Toto", "gestor_cass", "esmeralda26", None),
-            ("inspector@sullair.com.ar", "Inspector Genérico (Turno)", "inspector_generico", "sullair2026", None),
+            ("fcendra@sullair.com.ar", "Federico Cendra", "admin", seed_pwd, None),
+            ("ltoto@sullair.com.ar", "Lourdes Toto", "gestor_cass", seed_pwd, None),
+            ("inspector@sullair.com.ar", "Inspector Genérico (Turno)", "inspector_generico", seed_pwd, None),
         ]
 
         for email, name, role, pwd, veh_id in user_seeds:
@@ -218,7 +216,7 @@ class DatabaseManager:
                 self.create_user(email=email, name=name, role=role, password=pwd, assigned_vehicle_id=veh_id)
             else:
                 if existing.get("role") != role or existing.get("name") != name:
-                    self.update_user(existing["id"], {"name": name, "role": role, "password": pwd})
+                    self.update_user(existing["id"], {"name": name, "role": role})
 
     # --- USUARIOS ---
     def get_user_by_username(self, username: str) -> Optional[Dict[str, Any]]:

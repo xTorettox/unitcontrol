@@ -1,14 +1,14 @@
 /* Sullair Argentina - Mobile First Custom Theme */
 :root {
-    --sullair-green: #00853E;
-    --sullair-dark-green: #005A2A;
+    --sullair-green: #006837;
+    --sullair-dark-green: #004D28;
     --sullair-light-green: #E6F4EA;
     --sullair-gray: #4A5568;
     --sullair-light-gray: #F7FAFC;
     --sullair-card-bg: #FFFFFF;
     --sullair-border: #E2E8F0;
-    --nc-red: #D93025;
-    --nc-bg: #FCE8E6;
+    --nc-red: #DC2626;
+    --nc-bg: #FEE2E2;
 }
 
 /* Espaciado superior limpio para que la barra de Streamlit no tape el contenido */
@@ -220,24 +220,26 @@ html body div[data-testid="stSegmentedControl"] button:hover {
     color: #0F172A !important;
 }
 
-/* 1. OPCIÓN 'C' (CUMPLE - 1ER BOTÓN ACTIVO) -> VERDE */
+/* 1. OPCIÓN 'C' (CUMPLE - 1ER BOTÓN ACTIVO) -> VERDE (#006837) */
 html body div[data-testid="stSegmentedControl"] [role="radiogroup"] > button:nth-child(1)[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] [role="radiogroup"] > button:first-child[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] button:nth-of-type(1)[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] button:first-child[aria-checked="true"],
+html body div[data-testid="stSegmentedControl"] button:first-child[aria-pressed="true"],
 html body div[data-testid="stSegmentedControl"] button[data-testid="stBaseButton-secondary"]:first-child[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] > div > div:nth-child(1) button[aria-checked="true"] {
     background-color: #E6F4EA !important;
     background: #E6F4EA !important;
-    border: 2px solid #00853E !important;
-    border-color: #00853E !important;
-    color: #00853E !important;
-    box-shadow: none !important;
+    border: 2px solid #006837 !important;
+    border-color: #006837 !important;
+    color: #006837 !important;
+    box-shadow: 0 1px 4px rgba(0, 104, 55, 0.18) !important;
 }
 
-/* 2. OPCIÓN 'NC' (NO CUMPLE - 2DO BOTÓN ACTIVO) -> ROJO */
+/* 2. OPCIÓN 'NC' (NO CUMPLE - 2DO BOTÓN ACTIVO) -> ROJO (#DC2626) */
 html body div[data-testid="stSegmentedControl"] [role="radiogroup"] > button:nth-child(2)[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] button:nth-of-type(2)[aria-checked="true"],
+html body div[data-testid="stSegmentedControl"] button:nth-of-type(2)[aria-pressed="true"],
 html body div[data-testid="stSegmentedControl"] button[data-testid="stBaseButton-secondary"]:nth-child(2)[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] > div > div:nth-child(2) button[aria-checked="true"] {
     background-color: #FEE2E2 !important;
@@ -245,14 +247,15 @@ html body div[data-testid="stSegmentedControl"] > div > div:nth-child(2) button[
     border: 2px solid #DC2626 !important;
     border-color: #DC2626 !important;
     color: #DC2626 !important;
-    box-shadow: none !important;
+    box-shadow: 0 1px 4px rgba(220, 38, 38, 0.18) !important;
 }
 
-/* 3. OPCIÓN 'NA' (NO APLICA - 3ER BOTÓN ACTIVO) -> GRIS */
+/* 3. OPCIÓN 'NA' (NO APLICA - 3ER BOTÓN ACTIVO) -> GRIS NEUTRO (#64748B) */
 html body div[data-testid="stSegmentedControl"] [role="radiogroup"] > button:nth-child(3)[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] [role="radiogroup"] > button:last-child[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] button:nth-of-type(3)[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] button:last-child[aria-checked="true"],
+html body div[data-testid="stSegmentedControl"] button:last-child[aria-pressed="true"],
 html body div[data-testid="stSegmentedControl"] button[data-testid="stBaseButton-secondary"]:nth-child(3)[aria-checked="true"],
 html body div[data-testid="stSegmentedControl"] > div > div:nth-child(3) button[aria-checked="true"] {
     background-color: #F1F5F9 !important;
@@ -260,5 +263,5 @@ html body div[data-testid="stSegmentedControl"] > div > div:nth-child(3) button[
     border: 2px solid #64748B !important;
     border-color: #64748B !important;
     color: #475569 !important;
-    box-shadow: none !important;
+    box-shadow: 0 1px 3px rgba(100, 116, 139, 0.15) !important;
 }

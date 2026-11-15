@@ -12,6 +12,7 @@ from database.connection import get_db
 from modules.pdf_generator import SECTIONS_STRUCTURE, generate_sullair_pdf
 from modules.email_notifier import send_inspection_email
 from modules.validators import normalize_patente, validate_patente_detailed
+from sullapps_ui import sullapps_spinner, celebrate_success
 
 
 def sanitize_filename(filename: str) -> str:
@@ -231,6 +232,13 @@ def render_checklist_view(user: dict):
         nc_count_sub = sub.get('nc_count', 0)
         estado_label = f"⚠️ Contiene {nc_count_sub} No Conformidades (Notificado a CASS)" if nc_count_sub > 0 else "✅ Cumple sin observaciones"
         estado_color = "#dc2626" if nc_count_sub > 0 else "#16a34a"
+
+        if nc_count_sub == 0:
+            celebrate_success(
+                "¡Camioneta 100% en regla para salir a operar!",
+                show_balloons=not sub.get("balloons_shown", False)
+            )
+            sub["balloons_shown"] = True
 
         with st.container():
             st.markdown(
@@ -953,7 +961,7 @@ def render_checklist_view(user: dict):
             st.toast(f"⚠️ Faltan responder {unanswered_total} ítems.", icon="⚠️")
             return
 
-        with st.spinner("💾 Guardando inspección en base de datos Supabase y despachando correos automáticos..."):
+        with sullapps_spinner("reports"):
             # 1. Crear o actualizar vehículo en Supabase
             veh_payload = {
                 "interno": interno_val.strip(),

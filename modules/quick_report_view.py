@@ -9,6 +9,7 @@ from database.connection import get_db
 from modules.validators import normalize_patente, validate_patente_detailed
 from modules.checklist_view import stamp_photo, create_digital_signature_stamp
 from modules.email_notifier import send_quick_report_email
+from sullapps_ui import sullapps_spinner
 
 
 def render_quick_report_view(user: dict):
@@ -299,7 +300,7 @@ def render_quick_report_view(user: dict):
             st.toast("⚠️ Indique su nombre de inspector.", icon="⚠️")
             return
 
-        with st.spinner("💾 Guardando reporte rápido en base de datos y despachando notificación por correo..."):
+        with sullapps_spinner("reports"):
             # 1. Asegurar o actualizar vehículo en base de datos
             veh_payload = {
                 "interno": v_int.strip(),
