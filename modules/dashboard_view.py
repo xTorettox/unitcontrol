@@ -109,10 +109,10 @@ def render_dashboard_view(user: dict):
         mes_filtro = st.selectbox(
             "📅 Período Mensual",
             options=[
+                "Todos los períodos",
                 datetime.now().strftime("%Y-%m"),
                 (datetime.now().replace(day=1) - timedelta(days=1)).strftime("%Y-%m"),
                 (datetime.now().replace(day=1) - timedelta(days=32)).strftime("%Y-%m"),
-                "Todos los períodos"
             ],
             index=0
         )

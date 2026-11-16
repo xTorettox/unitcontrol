@@ -117,8 +117,12 @@ def main():
         st.markdown(f"**Conectado como:**")
         st.markdown(f"👤 `{user['name']}`")
         st.markdown(f"🏷️ `{ROLE_NAMES.get(role, role)}`")
+        db = get_db()
+        if getattr(db, "use_supabase", False):
+            st.caption(f"🟢 BD Cloud: Supabase (`{getattr(db, 'connection_backend', 'online')}`)")
+        else:
+            st.warning(f"🟠 BD Local (Mocks/SQLite): {getattr(db, 'last_supabase_error', 'sin conexión')}")
         if user.get("assigned_vehicle_id") and role != "inspector_generico":
-            db = get_db()
             v = db.get_vehicle_by_id(user["assigned_vehicle_id"])
             if v:
                 st.markdown(f"🚙 Asignado: **{v['interno']}** ({v['patente']})")

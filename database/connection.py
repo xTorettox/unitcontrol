@@ -3,8 +3,10 @@ import json
 import sqlite3
 import uuid
 from datetime import datetime
+from types import SimpleNamespace
 from typing import Dict, Any, List, Optional
 import bcrypt
+import requests
 
 from modules.validators import normalize_patente
 
@@ -14,6 +16,97 @@ try:
     SUPABASE_AVAILABLE = True
 except ImportError:
     SUPABASE_AVAILABLE = False
+    Client = Any
+
+
+class _RestSupabaseQuery:
+    """Adaptador PostgREST ligero vía `requests` compatible con claves sb_secret_, sb_publishable_ y JWT."""
+
+    def __init__(self, base_url: str, headers: dict, table_name: str):
+        self._url = f"{base_url.rstrip('/')}/rest/v1/{table_name}"
+        self._headers = dict(headers)
+        self._method = "GET"
+        self._params: list[tuple[str, str]] = []
+        self._payload = None
+
+    def select(self, columns: str = "*"):
+        self._method = "GET"
+        self._params.append(("select", columns))
+        return self
+
+    def insert(self, data: Any):
+        self._method = "POST"
+        self._payload = data
+        self._headers["Prefer"] = "return=representation"
+        return self
+
+    def upsert(self, data: Any):
+        self._method = "POST"
+        self._payload = data
+        self._headers["Prefer"] = "resolution=merge-duplicates,return=representation"
+        return self
+
+    def update(self, data: Any):
+        self._method = "PATCH"
+        self._payload = data
+        self._headers["Prefer"] = "return=representation"
+        return self
+
+    def delete(self):
+        self._method = "DELETE"
+        self._headers["Prefer"] = "return=representation"
+        return self
+
+    def eq(self, column: str, value: Any):
+        self._params.append((column, f"eq.{value}"))
+        return self
+
+    def or_(self, expr: str):
+        self._params.append(("or", f"({expr})"))
+        return self
+
+    def order(self, column: str, desc: bool = False):
+        dir_str = "desc" if desc else "asc"
+        existing = [v for k, v in self._params if k == "order"]
+        new_clause = f"{column}.{dir_str}"
+        if existing:
+            self._params = [(k, v) for k, v in self._params if k != "order"]
+            new_clause = f"{existing[0]},{new_clause}"
+        self._params.append(("order", new_clause))
+        return self
+
+    def limit(self, count: int):
+        self._params.append(("limit", str(int(count))))
+        return self
+
+    def execute(self):
+        resp = requests.request(
+            method=self._method,
+            url=self._url,
+            headers=self._headers,
+            params=self._params,
+            json=self._payload,
+            timeout=12,
+        )
+        if resp.status_code >= 400:
+            raise RuntimeError(f"PostgREST HTTP {resp.status_code}: {resp.text[:250]}")
+        data = resp.json() if resp.text.strip() else []
+        return SimpleNamespace(data=data)
+
+
+class _RestSupabaseClient:
+    """Cliente PostgREST mínimo para mantener conectividad Supabase sin depender de versión de supabase-py."""
+
+    def __init__(self, url: str, key: str):
+        self.base_url = url.rstrip("/")
+        self.headers = {
+            "apikey": key,
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+        }
+
+    def table(self, name: str) -> _RestSupabaseQuery:
+        return _RestSupabaseQuery(self.base_url, self.headers, name)
 
 DB_FILE = os.path.join(os.path.dirname(__file__), "sullair_local.db")
 SCHEMA_FILE = os.path.join(os.path.dirname(__file__), "schema.sql")
@@ -28,6 +121,22 @@ class DatabaseManager:
         url = supabase_url
         key = supabase_key
 
+        def _pick_secret_key(mapping) -> Optional[str]:
+            for candidate in (
+                "SUPABASE_SECRET_KEY",
+                "SUPABASE_SERVICE_KEY",
+                "SUPABASE_KEY",
+                "SUPABASE_PUBLISHABLE_KEY",
+                "SUPABASE_ANON_KEY",
+                "secret_key",
+                "key",
+                "publishable_key",
+            ):
+                val = mapping.get(candidate) if hasattr(mapping, "get") else None
+                if val and str(val).strip():
+                    return str(val).strip()
+            return None
+
         if not url or not key:
             try:
                 import streamlit as st
@@ -35,19 +144,21 @@ class DatabaseManager:
                     if "supabase" in st.secrets:
                         sec = st.secrets["supabase"]
                         url = url or sec.get("url") or sec.get("SUPABASE_URL")
-                        key = key or sec.get("key") or sec.get("SUPABASE_KEY")
+                        key = key or _pick_secret_key(sec)
                     url = url or st.secrets.get("SUPABASE_URL")
-                    key = key or st.secrets.get("SUPABASE_KEY")
+                    key = key or _pick_secret_key(st.secrets)
             except Exception:
                 pass
 
         url = url or os.environ.get("SUPABASE_URL")
-        key = key or os.environ.get("SUPABASE_KEY")
+        key = key or _pick_secret_key(os.environ)
 
-        self.supabase_url = url or DEFAULT_SUPABASE_URL
-        self.supabase_key = key or DEFAULT_SUPABASE_KEY
-        self.supabase_client: Optional[Client] = None
+        self.supabase_url = str(url).strip() if url else DEFAULT_SUPABASE_URL
+        self.supabase_key = str(key).strip() if key else DEFAULT_SUPABASE_KEY
+        self.supabase_client: Optional[Any] = None
         self.use_supabase = False
+        self.connection_backend = "sqlite-fallback"
+        self.last_supabase_error: Optional[str] = None
         
         self._init_sqlite()
         self._try_init_supabase()
@@ -169,17 +280,39 @@ class DatabaseManager:
             print(f"Aviso init sqlite: {e}")
 
     def _try_init_supabase(self):
-        """Prueba la conexión a Supabase y verifica si las tablas sullair_ existen."""
-        if SUPABASE_AVAILABLE and self.supabase_url and self.supabase_key:
+        """Prueba la conexión a Supabase (SDK oficial y fallback REST) verificando tablas sullair_*."""
+        if not (self.supabase_url and self.supabase_key):
+            self.last_supabase_error = "Falta SUPABASE_URL o SUPABASE_KEY en Secrets."
+            return
+
+        sdk_err = None
+        if SUPABASE_AVAILABLE:
             try:
                 client = create_client(self.supabase_url, self.supabase_key)
-                res = client.table("sullair_users").select("id").limit(1).execute()
+                client.table("sullair_users").select("id").limit(1).execute()
                 self.supabase_client = client
                 self.use_supabase = True
-                print("Conectado exitosamente a Supabase con tablas sullair_*.")
+                self.connection_backend = "supabase-py"
+                self.last_supabase_error = None
+                print("Conectado exitosamente a Supabase (SDK) con tablas sullair_*.")
+                return
             except Exception as e:
-                print(f"Aviso Supabase: {e}. Utilizando base de datos local SQLite para asegurar disponibilidad continua.")
-                self.use_supabase = False
+                sdk_err = str(e)
+
+        # Fallback directo por REST API (soporta sb_secret_, sb_publishable_ y JWT aunque supabase-py falle)
+        try:
+            rest_client = _RestSupabaseClient(self.supabase_url, self.supabase_key)
+            rest_client.table("sullair_users").select("id").limit(1).execute()
+            self.supabase_client = rest_client
+            self.use_supabase = True
+            self.connection_backend = "supabase-rest"
+            self.last_supabase_error = None
+            print("Conectado exitosamente a Supabase (REST API) con tablas sullair_*.")
+        except Exception as rest_e:
+            self.last_supabase_error = f"SDK: {sdk_err or 'N/A'} | REST: {rest_e}"
+            print(f"Aviso Supabase: {self.last_supabase_error}. Utilizando SQLite local.")
+            self.use_supabase = False
+            self.connection_backend = "sqlite-fallback"
 
     def _hash_password(self, password: str) -> str:
         return bcrypt.hashpw(password.encode("utf-8"), bcrypt.gensalt()).decode("utf-8")
