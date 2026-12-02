@@ -123,17 +123,22 @@ def render_history_view(user: dict):
                     show_preview=True
                 )
 
-                # Botón "Enviar reporte" por correo con reporte de éxito o error
+                # Botón "Enviar reporte" por correo (ruteado por Sucursal + copia global + inspector)
                 email_status_key = f"hist_email_res_{ins['id'][:8]}"
                 if st.button("📧 Enviar reporte por correo", key=f"btn_send_hist_{ins['id'][:8]}", use_container_width=True):
-                    recips = list(cass_emails) + list(extra_emails)
-                    if user.get("email"):
-                        recips.append(user["email"])
-                    # También incluir al inspector si tiene email registrado
                     insp_u = next((u for u in all_users_cache if u.get("id") == ins.get("user_id")), None)
-                    if insp_u and insp_u.get("email"):
-                        recips.append(insp_u["email"])
-                    recips = list(dict.fromkeys(r.strip().lower() for r in recips if r and "@" in r))
+                    branch_target = (
+                        db.get_vehicle_branch(ins.get("vehicle_id"))
+                        or (db.get_user_branch(insp_u) if insp_u else "")
+                        or db.get_user_branch(user)
+                        or ""
+                    )
+                    recips = db.resolve_recipients_for_branch(
+                        sucursal=branch_target,
+                        inspector_email=(insp_u.get("email") if insp_u else "") or (user.get("email") or ""),
+                    )
+                    if user.get("email") and user["email"].strip().lower() not in recips:
+                        recips.append(user["email"].strip().lower())
 
                     email_payload = dict(ins)
                     email_payload["fecha"] = fecha_dmy
