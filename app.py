@@ -38,7 +38,7 @@ from modules.checklist_view import render_checklist_view
 from modules.quick_report_view import render_quick_report_view
 from modules.dashboard_view import render_dashboard_view
 from modules.history_view import render_history_view
-from modules.admin_view import render_admin_view, render_profile_view
+from modules.admin_view import render_admin_view, render_profile_view, render_cass_branch_view
 
 
 def main():
@@ -93,7 +93,9 @@ def main():
         nav_options = ["📋 Nueva Inspección", "⚡ Reporte Rápido", "📚 Mi Historial", "👤 Mi Perfil y Firma"]
     elif role == "inspector_generico":
         nav_options = ["📋 Cargar Inspección", "⚡ Reporte Rápido", "📚 Historial de Inspecciones", "👤 Mi Perfil y Firma"]
-    elif role in ["gestor_cass", "responsable_flota"]:
+    elif role == "gestor_cass":
+        nav_options = ["📊 Dashboard CASS", "📋 Cargar Inspección", "⚡ Reporte Rápido", "📚 Historial de Flota", "⚙️ Gestión CASS", "👤 Mi Perfil y Firma"]
+    elif role == "responsable_flota":
         nav_options = ["📊 Dashboard CASS", "📋 Cargar Inspección", "⚡ Reporte Rápido", "📚 Historial de Flota", "👤 Mi Perfil y Firma"]
     else:  # admin
         nav_options = ["📊 Dashboard CASS", "📋 Cargar Inspección", "⚡ Reporte Rápido", "📚 Historial de Flota", "⚙️ Administración", "👤 Mi Perfil y Firma"]
@@ -202,6 +204,8 @@ def main():
         render_history_view(user)
     elif selected_nav == "⚙️ Administración":
         render_admin_view(user)
+    elif selected_nav == "⚙️ Gestión CASS":
+        render_cass_branch_view(user)
     elif selected_nav == "👤 Mi Perfil y Firma":
         render_profile_view(user)
 
