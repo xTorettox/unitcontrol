@@ -76,18 +76,17 @@ def main():
             unsafe_allow_html=True
         )
     with c_h3:
+        sso_user_display = sso_identity.get("username") or user.get("username") or "usuario"
         st.markdown(
             f"""
             <div style="text-align: right; padding-top: 8px;">
                 <span style="background: #E6F4EA; color: #006837; border: 1px solid #BBF7D0; padding: 4px 10px; border-radius: 999px; font-size: 0.76rem; font-weight: 700;">
-                    🔐 SSO SullApps (@{user.get('username', 'usuario')})
+                    🔐 SSO SullApps (@{sso_user_display})
                 </span>
             </div>
             """,
             unsafe_allow_html=True
         )
-
-    st.markdown("---")
 
     # --- NAVEGACIÓN SEGÚN ROL ---
     if role == "comercial":
@@ -99,22 +98,85 @@ def main():
     else:  # admin
         nav_options = ["📊 Dashboard CASS", "📋 Cargar Inspección", "⚡ Reporte Rápido", "📚 Historial de Flota", "⚙️ Administración", "👤 Mi Perfil y Firma"]
 
+    # Estado único de navegación sincronizado entre la barra superior (mobile-first) y la barra lateral (desktop)
+    if "segucheck_active_nav" not in st.session_state or st.session_state["segucheck_active_nav"] not in nav_options:
+        st.session_state["segucheck_active_nav"] = nav_options[0]
+
     # Redirección programática si viene de confirmación de envío
-    default_nav_idx = 0
     if st.session_state.get("nav_redirect") == "historial":
         del st.session_state["nav_redirect"]
-        if role in ["comercial", "inspector_generico"]:
-            default_nav_idx = 2
-        else:
-            default_nav_idx = 3
+        target_idx = 2 if role in ["comercial", "inspector_generico"] else 3
+        st.session_state["segucheck_active_nav"] = nav_options[target_idx]
+        st.session_state["_sync_sc_sidebar"] = nav_options[target_idx]
 
-    # Barra lateral / Selector de vista
+    # --- BARRA DE NAVEGACIÓN MOBILE-FIRST (VISIBLE SIEMPRE EN TODAS LAS PANTALLAS) ---
+    st.markdown(
+        """
+        <style>
+        .sc-nav-label {
+            font-size: 0.74rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.06em;
+            color: #4B5563;
+            margin: 0.35rem 0 0.4rem 0;
+        }
+        @media (max-width: 768px) {
+            .block-container {
+                padding-top: 1.25rem !important;
+            }
+        }
+        </style>
+        <div class="sc-nav-label">📍 Menú de Secciones</div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+    # Grilla táctil de botones (accesible desde cualquier panel en móvil y desktop)
+    nav_cols_per_row = 3 if len(nav_options) >= 5 else 2
+    for row_start in range(0, len(nav_options), nav_cols_per_row):
+        row_items = nav_options[row_start:row_start + nav_cols_per_row]
+        cols_nav = st.columns(len(row_items))
+        for col_w, opt in zip(cols_nav, row_items):
+            is_active = (st.session_state["segucheck_active_nav"] == opt)
+            with col_w:
+                if st.button(
+                    opt,
+                    key=f"sc_top_nav_{opt}",
+                    use_container_width=True,
+                    type="primary" if is_active else "secondary",
+                ):
+                    if not is_active:
+                        st.session_state["segucheck_active_nav"] = opt
+                        st.session_state["_sync_sc_sidebar"] = opt
+                        st.rerun()
+
+    st.markdown("---")
+
+    # Sincronizar radio de sidebar antes de instanciarlo
+    if st.session_state.get("_sync_sc_sidebar") in nav_options:
+        st.session_state["sc_sidebar_nav_radio"] = st.session_state.pop("_sync_sc_sidebar")
+    elif st.session_state.get("sc_sidebar_nav_radio") not in nav_options:
+        st.session_state["sc_sidebar_nav_radio"] = st.session_state["segucheck_active_nav"]
+
+    def _on_sidebar_nav_change():
+        val = st.session_state.get("sc_sidebar_nav_radio")
+        if val in nav_options:
+            st.session_state["segucheck_active_nav"] = val
+
+    # Barra lateral (Desktop) sincronizada con el mismo estado de navegación
     with st.sidebar:
-        st.markdown(f"### 📍 Navegación")
-        selected_nav = st.radio("Secciones", options=nav_options, index=default_nav_idx, label_visibility="collapsed")
-        
+        st.markdown("### 📍 Navegación")
+        st.radio(
+            "Secciones",
+            options=nav_options,
+            label_visibility="collapsed",
+            key="sc_sidebar_nav_radio",
+            on_change=_on_sidebar_nav_change,
+        )
+
         st.markdown("---")
-        st.markdown(f"**Conectado como:**")
+        st.markdown("**Conectado como:**")
         st.markdown(f"👤 `{user['name']}`")
         st.markdown(f"🏷️ `{ROLE_NAMES.get(role, role)}`")
         db = get_db()
@@ -126,6 +188,8 @@ def main():
             v = db.get_vehicle_by_id(user["assigned_vehicle_id"])
             if v:
                 st.markdown(f"🚙 Asignado: **{v['interno']}** ({v['patente']})")
+
+    selected_nav = st.session_state["segucheck_active_nav"]
 
     # --- RENDERIZADO DE VISTA SELECCIONADA ---
     if selected_nav in ["📋 Nueva Inspección", "📋 Cargar Inspección"]:
