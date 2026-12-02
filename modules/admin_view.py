@@ -175,6 +175,7 @@ def render_admin_view(current_user: dict):
         vehicles = db.get_vehicles()
         veh_dict = {v["id"]: f"{v['interno']} ({v['patente']})" for v in vehicles}
 
+        sucursales_opts = db.get_sucursales()
         user_rows = []
         for u in users:
             v_name = veh_dict.get(u.get("assigned_vehicle_id"), "Ninguno")
@@ -182,6 +183,7 @@ def render_admin_view(current_user: dict):
                 "Nombre": u["name"],
                 "Email": u["email"],
                 "Rol": ROLE_NAMES.get(u["role"], u["role"]),
+                "Sucursal": db.get_user_branch(u) or "Sin asignar",
                 "Vehículo Asignado": v_name,
                 "Tiene Firma": "✅ Sí" if u.get("signature_png") else "❌ No"
             })
@@ -195,6 +197,7 @@ def render_admin_view(current_user: dict):
             with c_u1:
                 new_name = st.text_input("Nombre Completo *", placeholder="Ej: Juan Pérez")
                 new_email = st.text_input("Correo Electrónico (debe coincidir con @usuario) *", placeholder="jperez@sullair.com.ar")
+                new_sucursal = st.selectbox("Sucursal Sullair", options=["(Sin asignar)"] + sucursales_opts)
             with c_u2:
                 new_role = st.selectbox(
                     "Rol en el Sistema *",
@@ -218,7 +221,6 @@ def render_admin_view(current_user: dict):
                                 break
 
                     try:
-                        # La columna password_hash de SQL requiere valor no nulo; el login real ocurre por SSO SullApps
                         uid = db.create_user(
                             email=new_email,
                             name=new_name,
@@ -226,7 +228,9 @@ def render_admin_view(current_user: dict):
                             password=uuid.uuid4().hex,
                             assigned_vehicle_id=chosen_v_id
                         )
-                        st.success(f"¡Perfil '{new_name}' creado exitosamente! Al ingresar vía SullApps tomará su rol asignado.")
+                        if new_sucursal != "(Sin asignar)":
+                            db.set_user_branch(uid, new_sucursal)
+                        st.success(f"¡Perfil '{new_name}' creado exitosamente! Al ingresar vía SullApps tomará su rol y sucursal asignados.")
                         st.rerun()
                     except Exception as e:
                         st.error(f"Error creando usuario: {e}")
@@ -260,6 +264,10 @@ def render_admin_view(current_user: dict):
                                 curr_veh_idx = idx
                                 break
                     edit_veh = st.selectbox("Reasignar Vehículo", options=veh_select_opts, index=curr_veh_idx, key="edit_veh")
+                    curr_u_branch = db.get_user_branch(target_user)
+                    branch_opts_edit = ["(Sin asignar)"] + sucursales_opts
+                    curr_b_idx = branch_opts_edit.index(curr_u_branch) if curr_u_branch in branch_opts_edit else 0
+                    edit_u_branch = st.selectbox("Sucursal Sullair", options=branch_opts_edit, index=curr_b_idx, key="edit_u_branch")
 
                 col_btn1, col_btn2 = st.columns([1, 1])
                 with col_btn1:
@@ -275,6 +283,7 @@ def render_admin_view(current_user: dict):
                             update_dict["assigned_vehicle_id"] = None
 
                         db.update_user(target_user["id"], update_dict)
+                        db.set_user_branch(target_user["id"], "" if edit_u_branch == "(Sin asignar)" else edit_u_branch)
                         st.success(f"¡Usuario {target_user['name']} actualizado correctamente!")
                         st.rerun()
 
@@ -514,15 +523,53 @@ def render_admin_view(current_user: dict):
         st.markdown("### 📧 Gestión de Notificaciones y Casilla de Envío")
         st.caption("Configurá los destinatarios de los reportes oficiales y la casilla institucional emisora de correos.")
 
-        # 1. DESTINATARIOS
+        # 1. LISTAS DE ENVÍO POR SUCURSAL + COPIA GLOBAL
         st.markdown("---")
-        st.markdown("#### 📬 1. Destinatarios de las Inspecciones y Desvíos")
+        st.markdown("#### 📍 1. Listas de Envío por Sucursal + Copia Global")
         st.info(
-            "ℹ️ Cada vez que se genera un reporte oficial o un desvío rápido, se envía automáticamente a:\n"
-            "- Todos los usuarios con rol **CASS** (`gestor_cass`).\n"
-            "- El **usuario/inspector** que realizó y firmó el reporte.\n"
-            "- Todos los **correos adicionales** registrados a continuación."
+            "ℹ️ **Cómo funciona el ruteo inteligente:**\n"
+            "- Si la **sucursal** del vehículo/inspector tiene una lista configurada, el reporte se envía a **esa lista** + la **Copia Global** + el **inspector**.\n"
+            "- Si una sucursal aún no tiene lista propia, se mantiene el envío automático a todos los perfiles **CASS** (retrocompatibilidad total)."
         )
+
+        ml_cfg = db.get_mailing_lists()
+        suc_list_mail = db.get_sucursales()
+
+        col_ml1, col_ml2 = st.columns(2)
+        with col_ml1:
+            st.markdown("**🌐 Lista de Copia Global (recibe todas las sucursales):**")
+            glob_txt = st.text_area(
+                "Correos globales (uno por línea o separados por coma)",
+                value="\n".join(ml_cfg.get("global", [])),
+                height=110,
+                key="admin_ml_global",
+            )
+            if st.button("💾 Guardar Lista Global", key="btn_save_ml_global", use_container_width=True):
+                parsed_glob = [x.strip().lower() for x in glob_txt.replace(",", "\n").splitlines() if x.strip() and "@" in x]
+                ml_cfg["global"] = parsed_glob
+                db.set_mailing_lists(ml_cfg)
+                st.success(f"Lista global actualizada ({len(parsed_glob)} correo(s)).")
+                st.rerun()
+
+        with col_ml2:
+            st.markdown("**📍 Lista por Sucursal:**")
+            sel_suc_ml = st.selectbox("Elegir Sucursal", options=suc_list_mail, key="admin_sel_suc_ml")
+            curr_suc_emails = ml_cfg.get("by_branch", {}).get(sel_suc_ml, [])
+            suc_txt = st.text_area(
+                f"Destinatarios para {sel_suc_ml} (uno por línea)",
+                value="\n".join(curr_suc_emails),
+                height=110,
+                key=f"admin_ml_branch_{sel_suc_ml}",
+            )
+            if st.button("💾 Guardar Lista de Sucursal", key="btn_save_ml_branch", type="primary", use_container_width=True):
+                parsed_b = [x.strip().lower() for x in suc_txt.replace(",", "\n").splitlines() if x.strip() and "@" in x]
+                db.set_branch_mailing_list(sel_suc_ml, parsed_b)
+                st.success(f"Lista de '{sel_suc_ml}' guardada ({len(parsed_b)} correo(s)).")
+                st.rerun()
+
+        # 2. DESTINATARIOS ADICIONALES (LEGADO)
+        st.markdown("---")
+        st.markdown("#### 📬 2. Perfiles CASS y Correos Adicionales Globales")
 
         all_u = db.get_all_users()
         cass_users = [u for u in all_u if u.get("role") == "gestor_cass"]
@@ -621,3 +668,134 @@ def render_admin_view(current_user: dict):
                             st.success(msg_res)
                         else:
                             st.error(msg_res)
+
+
+def render_cass_branch_view(current_user: dict):
+    """
+    Panel acotado para perfiles CASS (gestor_cass):
+    Permite configurar la lista de envío de correos de su sucursal,
+    dar de alta/editar inspectores y vehículos de su sucursal, sin tocar SMTP ni otros CASS.
+    """
+    db = get_db()
+    st.markdown("## ⚙️ Gestión CASS — Mi Sucursal y Listas de Correo")
+    st.caption("Administrá los correos destinatarios, inspectores y vehículos asignados a tu sucursal.")
+
+    sucursales = db.get_sucursales()
+    mi_sucursal = db.get_user_branch(current_user)
+
+    if not mi_sucursal:
+        st.warning("📍 Todavía no tenés una sucursal asignada en tu perfil. Elegí tu sucursal principal para comenzar:")
+        sel_init_suc = st.selectbox("Seleccioná tu Sucursal Sullair", options=sucursales, key="cass_init_suc")
+        if st.button("✅ Asignarme a esta Sucursal", type="primary"):
+            db.set_user_branch(current_user["id"], sel_init_suc)
+            current_user["sucursal"] = sel_init_suc
+            st.success(f"Sucursal asignada: {sel_init_suc}")
+            st.rerun()
+        return
+
+    st.success(f"📍 **Sucursal activa:** {mi_sucursal}")
+
+    tab_mail, tab_insp, tab_veh = st.tabs([
+        "📧 Lista de Correos de Mi Sucursal",
+        "👥 Inspectores de Mi Sucursal",
+        "🚙 Vehículos de Mi Sucursal",
+    ])
+
+    # --- TAB 1: LISTA DE CORREOS DE SU SUCURSAL ---
+    with tab_mail:
+        st.markdown(f"### 📧 Destinatarios de reportes para **{mi_sucursal}**")
+        st.caption("Cada inspección FSSA 106 o reporte rápido de tu sucursal se enviará automáticamente a estas cuentas (+ copia global central si existiera + el inspector).")
+
+        ml_cfg = db.get_mailing_lists()
+        curr_emails = ml_cfg.get("by_branch", {}).get(mi_sucursal, [])
+        emails_txt = st.text_area(
+            "Cuentas de correo (una por línea o separadas por coma)",
+            value="\n".join(curr_emails),
+            height=150,
+            placeholder="cass.neuquen@sullair.com.ar\njefe.operaciones@sullair.com.ar",
+            key="cass_branch_emails_ta",
+        )
+        if st.button("💾 Guardar Lista de Correos de Mi Sucursal", type="primary", use_container_width=True, key="btn_cass_save_ml"):
+            parsed = [x.strip().lower() for x in emails_txt.replace(",", "\n").splitlines() if x.strip() and "@" in x]
+            db.set_branch_mailing_list(mi_sucursal, parsed)
+            st.success(f"✅ Lista de correos guardada para {mi_sucursal} ({len(parsed)} destinatario(s)).")
+            st.rerun()
+
+    # --- TAB 2: INSPECTORES DE SU SUCURSAL ---
+    with tab_insp:
+        st.markdown(f"### 👥 Inspectores asignados a **{mi_sucursal}**")
+        all_users = db.get_all_users()
+        all_vehicles = db.get_vehicles()
+        veh_map = {v["id"]: f"{v['interno']} ({v['patente']})" for v in all_vehicles}
+
+        branch_users = [u for u in all_users if db.get_user_branch(u) == mi_sucursal]
+        if branch_users:
+            rows_bu = [{
+                "Nombre": u["name"],
+                "Email": u["email"],
+                "Rol": ROLE_NAMES.get(u["role"], u["role"]),
+                "Vehículo": veh_map.get(u.get("assigned_vehicle_id"), "Ninguno"),
+            } for u in branch_users]
+            st.dataframe(pd.DataFrame(rows_bu), use_container_width=True, hide_index=True)
+        else:
+            st.info("Todavía no hay inspectores vinculados a esta sucursal.")
+
+        st.markdown("---")
+        st.markdown("#### ➕ Dar de alta Inspector en Mi Sucursal")
+        cass_allowed_roles = ["comercial", "inspector_generico", "responsable_flota"]
+        with st.form("form_cass_create_insp"):
+            c1, c2 = st.columns(2)
+            with c1:
+                c_name = st.text_input("Nombre Completo *", placeholder="Ej: Carlos Gómez")
+                c_email = st.text_input("Correo Corporativo *", placeholder="cgomez@sullair.com.ar")
+            with c2:
+                c_role = st.selectbox("Rol *", options=cass_allowed_roles, format_func=lambda x: ROLE_NAMES.get(x, x))
+                v_opts = ["(Sin vehículo asignado)"] + [f"{v['interno']} - {v['patente']} ({v['marca']})" for v in all_vehicles]
+                c_veh = st.selectbox("Vehículo Asignado", options=v_opts)
+            if st.form_submit_button("➕ Crear Perfil en Mi Sucursal", type="primary", use_container_width=True):
+                if not c_name or not c_email or "@" not in c_email:
+                    st.error("Completá Nombre Completo y un Correo válido.")
+                else:
+                    chosen_vid = None
+                    if c_veh != "(Sin vehículo asignado)":
+                        pat = c_veh.split("-")[1].split("(")[0].strip()
+                        chosen_vid = next((v["id"] for v in all_vehicles if v["patente"] == pat), None)
+                    try:
+                        new_uid = db.create_user(
+                            email=c_email,
+                            name=c_name,
+                            role=c_role,
+                            password=uuid.uuid4().hex,
+                            assigned_vehicle_id=chosen_vid,
+                        )
+                        db.set_user_branch(new_uid, mi_sucursal)
+                        st.success(f"✅ Inspector '{c_name}' creado y vinculado a {mi_sucursal}.")
+                        st.rerun()
+                    except Exception as e_cu:
+                        st.error(f"No se pudo crear el perfil: {e_cu}")
+
+    # --- TAB 3: VEHÍCULOS DE SU SUCURSAL ---
+    with tab_veh:
+        st.markdown(f"### 🚙 Vehículos de **{mi_sucursal}**")
+        all_vehicles = db.get_vehicles()
+        branch_vehs = [v for v in all_vehicles if db.get_vehicle_branch(v) == mi_sucursal]
+        if branch_vehs:
+            df_bv = pd.DataFrame(branch_vehs)[["interno", "patente", "marca", "modelo", "km_actual"]]
+            df_bv.columns = ["Interno", "Patente", "Marca", "Modelo", "Km Actual"]
+            st.dataframe(df_bv, use_container_width=True, hide_index=True)
+        else:
+            st.info("Todavía no hay vehículos vinculados a esta sucursal.")
+
+        st.markdown("---")
+        st.markdown("#### 🔗 Vincular vehículo existente a Mi Sucursal")
+        unassigned_or_other = [v for v in all_vehicles if db.get_vehicle_branch(v) != mi_sucursal]
+        if unassigned_or_other:
+            v_link_opts = [f"{v['interno']} - {v['patente']} ({v['marca']} {v['modelo']})" for v in unassigned_or_other]
+            sel_v_link = st.selectbox("Seleccionar vehículo de la flota", options=v_link_opts, key="cass_link_veh")
+            if st.button("📍 Vincular a Mi Sucursal", key="btn_cass_link_veh", use_container_width=True):
+                pat_l = sel_v_link.split("-")[1].split("(")[0].strip()
+                v_obj = next((v for v in unassigned_or_other if v["patente"] == pat_l), None)
+                if v_obj:
+                    db.set_vehicle_branch(v_obj["id"], mi_sucursal)
+                    st.success(f"✅ Unidad {v_obj['interno']} ({v_obj['patente']}) vinculada a {mi_sucursal}.")
+                    st.rerun()
