@@ -8,7 +8,8 @@ from PIL import Image
 from database.connection import get_db
 from modules.validators import normalize_patente, validate_patente_detailed
 from modules.checklist_view import stamp_photo, create_digital_signature_stamp
-from modules.email_notifier import send_quick_report_email
+from modules.email_notifier import send_quick_report_email, send_quick_report_email_detailed
+from modules.time_utils import now_arg
 from sullapps_ui import sullapps_spinner
 
 
@@ -311,11 +312,11 @@ def render_quick_report_view(user: dict):
             }
             final_veh_id = db.create_vehicle(veh_payload)
 
-            # 2. Guardar Reporte Rápido
-            now_dt = datetime.now()
+            # 2. Guardar Reporte Rápido (hora oficial de Argentina UTC-3)
+            now_dt = now_arg()
             qr_data = {
                 "fecha": now_dt.strftime("%Y-%m-%d"),
-                "fecha_hora": now_dt.strftime("%Y-%m-%d %H:%M:%S"),
+                "fecha_hora": now_dt.strftime("%d/%m/%Y %H:%M"),
                 "user_id": user["id"],
                 "user_name": final_inspector_display,
                 "vehicle_id": final_veh_id,

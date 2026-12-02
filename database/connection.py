@@ -725,10 +725,13 @@ class DatabaseManager:
         nc_count = sum(1 for it in items if it.get("status") == "NC")
         status = "observado" if nc_count > 0 else "pendiente_revision"
 
+        from modules.time_utils import now_arg
+        ahora_arg = now_arg()
+
         insp_record = {
             "id": insp_id,
-            "fecha": data.get("fecha", datetime.now().strftime("%Y-%m-%d")),
-            "mes_periodo": data.get("mes_periodo", datetime.now().strftime("%Y-%m")),
+            "fecha": data.get("fecha", ahora_arg.strftime("%Y-%m-%d")),
+            "mes_periodo": data.get("mes_periodo", ahora_arg.strftime("%Y-%m")),
             "user_id": data.get("user_id", ""),
             "user_name": data.get("user_name", ""),
             "vehicle_id": data.get("vehicle_id", ""),
@@ -765,29 +768,61 @@ class DatabaseManager:
             })
 
         photos_records = []
+        photos_records_supabase = []
         if photos:
             for p in photos:
-                photos_records.append({
-                    "id": str(uuid.uuid4()),
+                p_id = str(uuid.uuid4())
+                base_photo = {
+                    "id": p_id,
                     "inspection_id": insp_id,
                     "item_name": p.get("item_name", ""),
                     "file_name": p.get("file_name", ""),
                     "image_base64": p.get("image_base64", ""),
-                    "caption": p.get("caption", "")
+                }
+                # En Supabase la tabla sullair_inspection_photos tiene 5 columnas (sin 'caption')
+                photos_records_supabase.append(base_photo)
+                photos_records.append({
+                    **base_photo,
+                    "caption": p.get("caption", ""),
                 })
 
-        # 1. Guardar en Supabase
+        self.last_photo_save_error = ""
+        self.last_photos_saved_cloud = 0
+
+        # 1. Guardar en Supabase (bloques independientes para que un error parcial no aborte el resto)
         if self.use_supabase and self.supabase_client:
             try:
                 self.supabase_client.table("sullair_inspections").insert(insp_record).execute()
-                if items_records:
-                    self.supabase_client.table("sullair_inspection_items").insert(items_records).execute()
-                if photos_records:
-                    self.supabase_client.table("sullair_inspection_photos").insert(photos_records).execute()
-                if data.get("vehicle_id") and data.get("km"):
-                    self.supabase_client.table("sullair_vehicles").update({"km_actual": int(data["km"])}).eq("id", data["vehicle_id"]).execute()
             except Exception as e:
-                print(f"Supabase save_inspection error: {e}")
+                print(f"Supabase save_inspection (header) error: {e}")
+
+            if items_records:
+                try:
+                    self.supabase_client.table("sullair_inspection_items").insert(items_records).execute()
+                except Exception as e:
+                    print(f"Supabase save_inspection (items) error: {e}")
+
+            if photos_records_supabase:
+                try:
+                    self.supabase_client.table("sullair_inspection_photos").insert(photos_records_supabase).execute()
+                    self.last_photos_saved_cloud = len(photos_records_supabase)
+                except Exception as e_batch:
+                    print(f"Supabase save_inspection (photos batch) fallback foto por foto: {e_batch}")
+                    errores_fotos = []
+                    for p_rec in photos_records_supabase:
+                        try:
+                            self.supabase_client.table("sullair_inspection_photos").insert(p_rec).execute()
+                            self.last_photos_saved_cloud += 1
+                        except Exception as e_one:
+                            errores_fotos.append(str(e_one))
+                    if errores_fotos:
+                        self.last_photo_save_error = "; ".join(errores_fotos[:2])
+
+            if data.get("vehicle_id") and data.get("km"):
+                try:
+                    self.supabase_client.table("sullair_vehicles").update({"km_actual": int(data["km"])}).eq("id", data["vehicle_id"]).execute()
+                except Exception as e:
+                    print(f"Supabase update km error: {e}")
 
         # 2. Guardar en SQLite local
         conn = sqlite3.connect(DB_FILE)

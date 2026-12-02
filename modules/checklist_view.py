@@ -10,7 +10,8 @@ from PIL import Image, ImageDraw, ImageFont
 
 from database.connection import get_db
 from modules.pdf_generator import SECTIONS_STRUCTURE, generate_sullair_pdf
-from modules.email_notifier import send_inspection_email
+from modules.email_notifier import send_inspection_email, send_inspection_email_detailed
+from modules.time_utils import now_arg, today_arg
 from modules.validators import normalize_patente, validate_patente_detailed
 from sullapps_ui import sullapps_spinner, celebrate_success
 
@@ -222,11 +223,21 @@ def render_checklist_view(user: dict):
         email_status_html = ""
         if sub.get("email_sent"):
             email_status_html = f"""<p style="margin: 0 0 8px 0; font-size: 0.95rem; color: #15803d;">
-                📧 <strong>Notificación por Email:</strong> Reporte y PDF oficial despachados con éxito a: <code>{sub.get('email_recipients', '')}</code>
+                📧 <strong>Correo enviado con éxito</strong> a: <code>{sub.get('email_recipients', '')}</code>
             </p>"""
+            resumen_despacho = "enviado con éxito por correo electrónico,"
         else:
-            email_status_html = f"""<p style="margin: 0 0 8px 0; font-size: 0.90rem; color: #64748b;">
-                📧 <strong>Notificación por Email:</strong> Registrado en base de datos. (Casilla SMTP configurable en Panel de Administrador).
+            err_txt = sub.get("email_error") or "Servidor SMTP no configurado o credenciales vencidas."
+            email_status_html = f"""<p style="margin: 0 0 8px 0; font-size: 0.93rem; color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 6px; padding: 8px 10px;">
+                ⚠️ <strong>El correo automático NO se pudo enviar:</strong> {err_txt}<br/>
+                <span style="font-size: 0.85rem; color: #7f1d1d;">Podés actualizar la clave SMTP en Administración y reenviarlo desde el Historial de Flota.</span>
+            </p>"""
+            resumen_despacho = "guardado correctamente (el correo automático falló — podés reenviarlo desde el Historial),"
+
+        photos_status_html = ""
+        if sub.get("photo_error"):
+            photos_status_html = f"""<p style="margin: 6px 0 0 0; font-size: 0.86rem; color: #b45309;">
+                ⚠️ <strong>Aviso Fotos en Cloud:</strong> {sub.get('photo_error')}
             </p>"""
         
         nc_count_sub = sub.get('nc_count', 0)
@@ -244,9 +255,9 @@ def render_checklist_view(user: dict):
             st.markdown(
                 f"""
                 <div style="background: #f0fdf4; border: 2px solid #86efac; padding: 22px; border-radius: 12px; margin-bottom: 20px;">
-                    <h3 style="margin: 0 0 10px 0; color: #166534;">🎉 ¡Inspección Registrada y Despachada con Éxito!</h3>
+                    <h3 style="margin: 0 0 10px 0; color: #166534;">🎉 ¡Inspección Registrada con Éxito!</h3>
                     <p style="margin: 0 0 12px 0; font-size: 1.05rem; color: #1e293b; font-weight: 500;">
-                        El documento oficial <strong>FSSA 106</strong> fue cargado y generado correctamente, enviado con éxito por correo electrónico, y puede ser consultado o descargado en cualquier momento desde la sección <strong>{'Mi Historial' if user.get('role') == 'comercial' else 'Historial de Flota'}</strong>.
+                        El documento oficial <strong>FSSA 106</strong> fue cargado y generado correctamente, {resumen_despacho} y puede ser consultado o descargado en cualquier momento desde la sección <strong>{'Mi Historial' if user.get('role') == 'comercial' else 'Historial de Flota'}</strong>.
                     </p>
                     <div style="background-color: #ffffff; border: 1px solid #bbf7d0; border-radius: 8px; padding: 12px 16px; margin-bottom: 12px;">
                         <p style="margin: 0 0 6px 0; font-size: 0.95rem;">
@@ -259,6 +270,7 @@ def render_checklist_view(user: dict):
                             <strong>Resultado:</strong> <span style="color: {estado_color}; font-weight: 700;">{estado_label}</span>
                         </p>
                         {email_status_html}
+                        {photos_status_html}
                     </div>
                     <p style="margin: 0; font-size: 0.88rem; color: #15803d;">
                         💾 <strong>Base de Datos:</strong> El reporte quedó respaldado en la nube Supabase.
@@ -400,7 +412,7 @@ def render_checklist_view(user: dict):
     with st.expander("🚗 Datos del Vehículo e Inspección", expanded=True):
         col_f1, col_f2 = st.columns([1, 2])
         with col_f1:
-            fecha_val = st.date_input("Fecha de Inspección", value=date.today(), key=f"insp_fecha_{form_ver}")
+            fecha_val = st.date_input("Fecha de Inspección", value=today_arg(), format="DD/MM/YYYY", key=f"insp_fecha_{form_ver}")
         with col_f2:
             st.markdown("<div style='height: 28px;'></div>", unsafe_allow_html=True)
             if assigned_v and not is_override:
@@ -834,7 +846,7 @@ def render_checklist_view(user: dict):
             
         elif "certificada" in selected_sig_mode or not selected_sig_mode:
             st.success("✅ Firma digital certificada generada para este reporte:")
-            cert_sig_b64 = create_digital_signature_stamp(final_inspector_display, datetime.now().strftime("%d/%m/%Y %H:%M"))
+            cert_sig_b64 = create_digital_signature_stamp(final_inspector_display, now_arg().strftime("%d/%m/%Y %H:%M"))
             st.image(f"data:image/png;base64,{cert_sig_b64}", width=280)
             final_realizo_sig_b64 = cert_sig_b64
             
@@ -877,10 +889,10 @@ def render_checklist_view(user: dict):
                         print(f"Canvas info: {ce}")
             except Exception as e:
                 st.warning("El módulo de dibujo táctil no está disponible en este navegador. Se aplicará firma digital certificada.")
-                final_realizo_sig_b64 = create_digital_signature_stamp(final_inspector_display, datetime.now().strftime("%d/%m/%Y %H:%M"))
+                final_realizo_sig_b64 = create_digital_signature_stamp(final_inspector_display, now_arg().strftime("%d/%m/%Y %H:%M"))
 
     if not final_realizo_sig_b64:
-        final_realizo_sig_b64 = create_digital_signature_stamp(final_inspector_display, datetime.now().strftime("%d/%m/%Y %H:%M"))
+        final_realizo_sig_b64 = create_digital_signature_stamp(final_inspector_display, now_arg().strftime("%d/%m/%Y %H:%M"))
 
     # Guardar borrador en session_state automáticamente para recuperación ante cierre inesperado
     answers_dict = {}
@@ -1038,6 +1050,7 @@ def render_checklist_view(user: dict):
             # 5. Enviar notificación por correo con PDF adjunto a perfiles CASS, inspector y correos adicionales
             email_sent = False
             email_recipients_str = ""
+            email_error_msg = ""
             try:
                 cass_users = [u for u in db.get_all_users() if u.get("role") == "gestor_cass"]
                 recipients = [u["email"] for u in cass_users if u.get("email")]
@@ -1053,10 +1066,15 @@ def render_checklist_view(user: dict):
                 recipients = list(dict.fromkeys(recipients))
 
                 if recipients:
-                    email_sent = send_inspection_email(inspection_payload, pdf_bytes, pdf_filename, recipients)
+                    email_sent, email_detail = send_inspection_email_detailed(pdf_payload, pdf_bytes, pdf_filename, recipients)
                     if email_sent:
                         email_recipients_str = ", ".join(recipients)
+                    else:
+                        email_error_msg = email_detail
+                else:
+                    email_error_msg = "No hay destinatarios configurados para recibir reportes."
             except Exception as mail_err:
+                email_error_msg = str(mail_err)
                 print(f"Aviso envío email: {mail_err}")
 
             # 6. Incrementar versión del formulario para iniciar en blanco total en la próxima carga
@@ -1069,13 +1087,15 @@ def render_checklist_view(user: dict):
                 "id": insp_id,
                 "interno": interno_val.strip(),
                 "patente": clean_pat,
-                "fecha": fecha_val.strftime("%d/%m/%Y"),
+                "fecha": f"{fecha_val.strftime('%d/%m/%Y')} · {now_arg().strftime('%H:%M')} hs (Arg.)",
                 "inspector": user.get("name"),
                 "nc_count": nc_total,
                 "pdf_bytes": pdf_bytes,
                 "filename": pdf_filename,
                 "email_sent": email_sent,
-                "email_recipients": email_recipients_str
+                "email_recipients": email_recipients_str,
+                "email_error": email_error_msg,
+                "photo_error": getattr(db, "last_photo_save_error", ""),
             }
             
             st.balloons()

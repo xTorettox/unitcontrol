@@ -6,6 +6,12 @@ from email.mime.application import MIMEApplication
 from typing import List, Dict, Any, Tuple
 import streamlit as st
 from database.connection import get_db
+from modules.time_utils import format_date_dmy, format_datetime_arg
+
+LAST_EMAIL_ERROR: str = ""
+
+def get_last_email_error() -> str:
+    return LAST_EMAIL_ERROR
 
 
 def get_effective_smtp_config() -> Dict[str, Any]:
@@ -104,18 +110,19 @@ def send_test_email(to_email: str, config: Dict[str, Any] = None) -> Tuple[bool,
         return False, f"Error conectando al servidor SMTP: {str(e)}"
 
 
-def send_inspection_email(
+def send_inspection_email_detailed(
     inspection_data: Dict[str, Any],
     pdf_bytes: bytes,
     pdf_filename: str,
     recipient_emails: List[str]
-) -> bool:
+) -> tuple[bool, str]:
     """
-    Envía un correo electrónico automático a los perfiles CASS, inspector y correos adicionales
-    con el resumen de la inspección y el reporte PDF oficial FSSA 106 adjunto.
-    El remitente visible muestra al inspector y el Reply-To dirige a su casilla, mientras el
-    From técnico respeta la autenticación del servidor SMTP para evitar rechazos de seguridad.
+    Envía un correo electrónico automático con el resumen de la inspección y el PDF oficial FSSA 106 adjunto.
+    Devuelve (exito, mensaje_detalle) para informar claramente en UI si se envió o por qué falló.
     """
+    global LAST_EMAIL_ERROR
+    LAST_EMAIL_ERROR = ""
+
     cfg = get_effective_smtp_config()
     smtp_server = cfg.get("smtp_server")
     smtp_port = int(cfg.get("smtp_port", 587))
@@ -125,19 +132,22 @@ def send_inspection_email(
     use_tls = cfg.get("use_tls", True)
 
     if not smtp_server or not smtp_user or not smtp_password:
-        print("[Notificación por Email] Servidor SMTP no configurado. Configure la casilla en el Panel de Administrador.")
-        return False
+        LAST_EMAIL_ERROR = "Servidor SMTP no configurado (revisá usuario/contraseña en Administración → Configuración de Correo)."
+        print(f"[Notificación por Email] {LAST_EMAIL_ERROR}")
+        return False, LAST_EMAIL_ERROR
 
     clean_recipients = [r.strip().lower() for r in recipient_emails if r and "@" in r]
     clean_recipients = list(dict.fromkeys(clean_recipients))
 
     if not clean_recipients:
-        print("[Notificación por Email] No se especificaron destinatarios válidos.")
-        return False
+        LAST_EMAIL_ERROR = "No se encontraron destinatarios válidos configurados."
+        print(f"[Notificación por Email] {LAST_EMAIL_ERROR}")
+        return False, LAST_EMAIL_ERROR
 
     # Datos del remitente: quien generó la inspección
     inspector_name = inspection_data.get("realizo_nombre") or inspection_data.get("user_name") or "Inspector Sullair"
     inspector_email = inspection_data.get("user_email") or smtp_from
+    fecha_display = format_date_dmy(inspection_data.get("fecha"))
 
     try:
         msg = MIMEMultipart()
@@ -204,7 +214,7 @@ def send_inspection_email(
                         </tr>
                         <tr>
                             <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Fecha del Control:</td>
-                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{inspection_data.get('fecha')}</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{fecha_display}</td>
                         </tr>
                         <tr style="background-color: #f8fafc;">
                             <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Resultado:</td>
@@ -222,12 +232,12 @@ def send_inspection_email(
                         <p style="margin: 0 0 10px 0; font-size: 0.95rem; color: #166534; font-weight: 600;">
                             Para visualizar el detalle, fotos y estadísticas, ingresar a la app a través del siguiente link:
                         </p>
-                        <a href="https://control-vehicular.streamlit.app/" target="_blank"
+                        <a href="https://sullapps.fedev.com.ar/apps/segucheck/" target="_blank"
                            style="display: inline-block; background-color: #00853E; color: #ffffff !important; padding: 10px 22px; text-decoration: none !important; font-weight: bold; border-radius: 6px; font-size: 0.95rem; box-shadow: 0 2px 5px rgba(0,0,0,0.15);">
-                            🔗 Abrir Sistema de Control Vehicular
+                            🔗 Abrir SeguCheck en SullApps
                         </a>
                         <p style="margin: 8px 0 0 0; font-size: 0.85rem;">
-                            <a href="https://control-vehicular.streamlit.app/" target="_blank" style="color: #00853E; text-decoration: underline;">https://control-vehicular.streamlit.app/</a>
+                            <a href="https://sullapps.fedev.com.ar/apps/segucheck/" target="_blank" style="color: #00853E; text-decoration: underline;">https://sullapps.fedev.com.ar/apps/segucheck/</a>
                         </p>
                     </div>
 
@@ -263,14 +273,27 @@ def send_inspection_email(
         server.quit()
 
         print(f"[Notificación por Email] Correo enviado exitosamente a {clean_recipients}")
-        return True
+        return True, f"Enviado a {', '.join(clean_recipients)}"
     except Exception as e:
+        LAST_EMAIL_ERROR = str(e)
         print(f"[Notificación por Email] Error enviando correo: {e}")
-        return False
+        return False, LAST_EMAIL_ERROR
 
 
-def send_quick_report_email(report_data: Dict[str, Any], recipients: List[str]) -> bool:
-    """Envía notificación por correo cuando se carga un Reporte Rápido / Desvío."""
+def send_inspection_email(
+    inspection_data: Dict[str, Any],
+    pdf_bytes: bytes,
+    pdf_filename: str,
+    recipient_emails: List[str]
+) -> bool:
+    ok, _ = send_inspection_email_detailed(inspection_data, pdf_bytes, pdf_filename, recipient_emails)
+    return ok
+
+
+def send_quick_report_email_detailed(report_data: Dict[str, Any], recipients: List[str]) -> tuple[bool, str]:
+    """Envía notificación por correo cuando se carga un Reporte Rápido / Desvío. Devuelve (exito, detalle)."""
+    global LAST_EMAIL_ERROR
+    LAST_EMAIL_ERROR = ""
     cfg = get_effective_smtp_config()
     smtp_server = cfg.get("smtp_server")
     smtp_port = int(cfg.get("smtp_port") or 587)
@@ -281,11 +304,16 @@ def send_quick_report_email(report_data: Dict[str, Any], recipients: List[str]) 
     use_tls = cfg.get("use_tls", True)
 
     if not smtp_server or not smtp_user or not smtp_password:
-        return False
+        LAST_EMAIL_ERROR = "Servidor SMTP no configurado."
+        return False, LAST_EMAIL_ERROR
 
     clean_recipients = [r.strip().lower() for r in recipients if r and "@" in r]
+    clean_recipients = list(dict.fromkeys(clean_recipients))
     if not clean_recipients:
-        return False
+        LAST_EMAIL_ERROR = "No hay destinatarios válidos configurados."
+        return False, LAST_EMAIL_ERROR
+
+    fecha_hora_display = format_datetime_arg(report_data.get("fecha_hora") or report_data.get("fecha"))
 
     try:
         msg = MIMEMultipart()
@@ -339,7 +367,7 @@ def send_quick_report_email(report_data: Dict[str, Any], recipients: List[str]) 
                         </tr>
                         <tr style="background-color: #f8fafc;">
                             <td style="padding: 8px 12px; border: 1px solid #e2e8f0; font-weight: bold;">Fecha y Hora:</td>
-                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{report_data.get('fecha_hora', report_data.get('fecha'))}</td>
+                            <td style="padding: 8px 12px; border: 1px solid #e2e8f0;">{fecha_hora_display} (Arg.)</td>
                         </tr>
                     </table>
 
@@ -379,8 +407,14 @@ def send_quick_report_email(report_data: Dict[str, Any], recipients: List[str]) 
         server.quit()
 
         print(f"[Notificación Desvío] Correo enviado a {clean_recipients}")
-        return True
+        return True, f"Enviado a {', '.join(clean_recipients)}"
     except Exception as e:
+        LAST_EMAIL_ERROR = str(e)
         print(f"[Notificación Desvío] Error enviando correo: {e}")
-        return False
+        return False, LAST_EMAIL_ERROR
+
+
+def send_quick_report_email(report_data: Dict[str, Any], recipients: List[str]) -> bool:
+    ok, _ = send_quick_report_email_detailed(report_data, recipients)
+    return ok
 

@@ -9,6 +9,7 @@ import os
 from database.connection import get_db
 from modules.pdf_generator import generate_sullair_pdf
 from modules.checklist_view import render_pdf_download_block, sanitize_filename, create_digital_signature_stamp
+from modules.time_utils import now_arg, format_date_dmy, format_datetime_arg, format_time_arg
 
 
 def build_excel_export_bytes(inspections: list, quick_reports: list, vehicles: list) -> bytes:
@@ -22,8 +23,8 @@ def build_excel_export_bytes(inspections: list, quick_reports: list, vehicles: l
                 for qr in quick_reports:
                     qr_rows.append({
                         "ID": qr.get("id"),
-                        "Fecha": qr.get("fecha"),
-                        "Fecha y Hora": qr.get("fecha_hora"),
+                        "Fecha": format_date_dmy(qr.get("fecha")),
+                        "Fecha y Hora": format_datetime_arg(qr.get("fecha_hora") or qr.get("created_at") or qr.get("fecha")),
                         "Interno": qr.get("interno"),
                         "Patente": qr.get("patente"),
                         "Marca": qr.get("marca"),
@@ -49,7 +50,7 @@ def build_excel_export_bytes(inspections: list, quick_reports: list, vehicles: l
                 for ins in inspections:
                     insp_rows.append({
                         "ID": ins.get("id"),
-                        "Fecha": ins.get("fecha"),
+                        "Fecha": format_date_dmy(ins.get("fecha")),
                         "Período": ins.get("mes_periodo"),
                         "Interno": ins.get("interno"),
                         "Patente": ins.get("patente"),
@@ -312,6 +313,9 @@ def render_dashboard_view(user: dict):
                 photos = db.get_inspection_photos(ins["id"])
                 nc_count = ins.get("nc_count", 0)
 
+                fecha_dmy_dash = format_date_dmy(ins.get("fecha"))
+                hora_arg_dash = format_time_arg(ins.get("created_at"))
+                fecha_dash_lbl = f"{fecha_dmy_dash} · {hora_arg_dash} hs (Arg.)" if hora_arg_dash else fecha_dmy_dash
                 st.markdown(
                     f"""
                     <div class="mobile-card">
@@ -322,7 +326,7 @@ def render_dashboard_view(user: dict):
                             </span>
                         </div>
                         <div>
-                            <strong>Fecha:</strong> {ins['fecha']} | <strong>Inspector:</strong> {ins['user_name']} | <strong>Km:</strong> {int(ins.get('km') or 0):,} km<br/>
+                            <strong>Fecha:</strong> {fecha_dash_lbl} | <strong>Inspector:</strong> {ins['user_name']} | <strong>Km:</strong> {int(ins.get('km') or 0):,} km<br/>
                             <strong>Estado de firma CASS:</strong> {'✅ Firmado por ' + ins['responsable_sitio_nombre'] if ins.get('responsable_sitio_nombre') else '⏳ Pendiente de firma'}
                         </div>
                     </div>
@@ -330,7 +334,7 @@ def render_dashboard_view(user: dict):
                     unsafe_allow_html=True
                 )
 
-                with st.expander(f"🔍 Ver detalles de inspección {ins['interno']} ({ins['fecha']})"):
+                with st.expander(f"🔍 Ver detalles de inspección {ins['interno']} ({fecha_dmy_dash})"):
                     c_det1, c_det2 = st.columns([2, 1])
                     with c_det1:
                         st.markdown(f"**Observaciones:** {ins.get('observaciones') or 'Sin observaciones registradas.'}")
@@ -498,7 +502,7 @@ def render_dashboard_view(user: dict):
                             </div>
                         </div>
                         <div style="font-size: 0.9rem; color: #475569; line-height: 1.5;">
-                            <strong>Reportó:</strong> {qr['user_name']} | <strong>Fecha:</strong> {qr.get('fecha_hora', qr.get('fecha'))} | <strong>Km:</strong> {int(qr.get('km', 0)):,} km<br/>
+                            <strong>Reportó:</strong> {qr['user_name']} | <strong>Fecha:</strong> {format_datetime_arg(qr.get('fecha_hora') or qr.get('created_at') or qr.get('fecha'))} hs (Arg.) | <strong>Km:</strong> {int(qr.get('km', 0)):,} km<br/>
                             <div style="margin-top: 6px; background-color: #F8FAFC; padding: 8px 12px; border-radius: 6px; border-left: 3px solid {badge_color};">
                                 <strong>Descripción:</strong> {qr.get('descripcion')}
                             </div>
