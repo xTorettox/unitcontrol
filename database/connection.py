@@ -1281,6 +1281,189 @@ class DatabaseManager:
         self.update_user(user_id, {"password": new_password})
         return True, "Contraseña actualizada exitosamente."
 
+    # --- SUCURSALES PROPIAS Y LISTAS DE ENVÍO DE CORREO POR SUCURSAL ---
+    DEFAULT_SUCURSALES = [
+        "CABA - Oficina Central (Admin. y Ventas)",
+        "CABA - Oficina Central Alquiler (Pedro de Luján)",
+        "Panamericana (GBA - Alquileres)",
+        "Neuquén y Valle (Alquileres)",
+        "Añelo (Neuquén - Alquileres)",
+        "Comodoro Rivadavia (Chubut - Alquileres)",
+        "Bahía Blanca (Buenos Aires - Alquileres)",
+        "Mar del Plata (Buenos Aires - Alquileres)",
+        "Olavarría (Buenos Aires - Alquileres)",
+        "Córdoba (Alquileres y Ventas)",
+        "Mendoza (Maipú - Alquileres)",
+        "San Juan (Alquileres)",
+        "Salta (Alquileres y Ventas)",
+        "Tucumán (Alquileres)",
+    ]
+
+    def get_sucursales(self) -> List[str]:
+        raw = self.get_setting("sucursales_catalog")
+        if raw:
+            try:
+                lst = json.loads(raw)
+                if isinstance(lst, list) and lst:
+                    return [str(x).strip() for x in lst if str(x).strip()]
+            except Exception:
+                pass
+        return list(self.DEFAULT_SUCURSALES)
+
+    def set_sucursales(self, sucursales: List[str]) -> None:
+        clean = list(dict.fromkeys(str(x).strip() for x in sucursales if str(x).strip()))
+        if clean:
+            self.set_setting("sucursales_catalog", json.dumps(clean, ensure_ascii=False))
+
+    def _get_branch_assignments(self) -> Dict[str, Dict[str, str]]:
+        raw = self.get_setting("branch_assignments")
+        if raw:
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    return {
+                        "users": data.get("users", {}) if isinstance(data.get("users"), dict) else {},
+                        "vehicles": data.get("vehicles", {}) if isinstance(data.get("vehicles"), dict) else {},
+                    }
+            except Exception:
+                pass
+        return {"users": {}, "vehicles": {}}
+
+    def _save_branch_assignments(self, data: Dict[str, Dict[str, str]]) -> None:
+        self.set_setting("branch_assignments", json.dumps(data, ensure_ascii=False))
+
+    def get_user_branch(self, user_obj_or_id: Any) -> str:
+        if isinstance(user_obj_or_id, dict):
+            if user_obj_or_id.get("sucursal"):
+                return str(user_obj_or_id["sucursal"]).strip()
+            uid = str(user_obj_or_id.get("id") or user_obj_or_id.get("email") or "").strip()
+        else:
+            uid = str(user_obj_or_id or "").strip()
+        if not uid:
+            return ""
+        return self._get_branch_assignments()["users"].get(uid, "")
+
+    def set_user_branch(self, user_id: str, sucursal: str) -> None:
+        uid = str(user_id or "").strip()
+        if not uid:
+            return
+        data = self._get_branch_assignments()
+        if sucursal and sucursal.strip():
+            data["users"][uid] = sucursal.strip()
+        else:
+            data["users"].pop(uid, None)
+        self._save_branch_assignments(data)
+        # Intentar persistir también en columna sucursal de Supabase si ya fue agregada
+        if self.use_supabase and self.supabase_client:
+            try:
+                self.supabase_client.table("sullair_users").update({"sucursal": sucursal.strip()}).eq("id", uid).execute()
+            except Exception:
+                pass
+
+    def get_vehicle_branch(self, vehicle_obj_or_id: Any) -> str:
+        if isinstance(vehicle_obj_or_id, dict):
+            if vehicle_obj_or_id.get("sucursal"):
+                return str(vehicle_obj_or_id["sucursal"]).strip()
+            vid = str(vehicle_obj_or_id.get("id") or vehicle_obj_or_id.get("patente") or "").strip()
+        else:
+            vid = str(vehicle_obj_or_id or "").strip()
+        if not vid:
+            return ""
+        return self._get_branch_assignments()["vehicles"].get(vid, "")
+
+    def set_vehicle_branch(self, vehicle_id: str, sucursal: str) -> None:
+        vid = str(vehicle_id or "").strip()
+        if not vid:
+            return
+        data = self._get_branch_assignments()
+        if sucursal and sucursal.strip():
+            data["vehicles"][vid] = sucursal.strip()
+        else:
+            data["vehicles"].pop(vid, None)
+        self._save_branch_assignments(data)
+        if self.use_supabase and self.supabase_client:
+            try:
+                self.supabase_client.table("sullair_vehicles").update({"sucursal": sucursal.strip()}).eq("id", vid).execute()
+            except Exception:
+                pass
+
+    def get_mailing_lists(self) -> Dict[str, Any]:
+        """Devuelve {'global': [...], 'by_branch': {sucursal: [...]}}."""
+        raw = self.get_setting("mailing_lists_config")
+        if raw:
+            try:
+                data = json.loads(raw)
+                if isinstance(data, dict):
+                    glob = [e.strip().lower() for e in (data.get("global") or []) if e and "@" in e]
+                    by_b = {}
+                    for b, lst in (data.get("by_branch") or {}).items():
+                        if isinstance(lst, list):
+                            by_b[str(b).strip()] = list(dict.fromkeys(e.strip().lower() for e in lst if e and "@" in e))
+                    return {"global": list(dict.fromkeys(glob)), "by_branch": by_b}
+            except Exception:
+                pass
+        return {"global": [], "by_branch": {}}
+
+    def set_mailing_lists(self, config: Dict[str, Any]) -> None:
+        clean_glob = list(dict.fromkeys(e.strip().lower() for e in (config.get("global") or []) if e and "@" in e))
+        clean_by_b = {}
+        for b, lst in (config.get("by_branch") or {}).items():
+            b_clean = str(b).strip()
+            if not b_clean:
+                continue
+            emails_b = list(dict.fromkeys(e.strip().lower() for e in (lst or []) if e and "@" in e))
+            if emails_b:
+                clean_by_b[b_clean] = emails_b
+        self.set_setting("mailing_lists_config", json.dumps({"global": clean_glob, "by_branch": clean_by_b}, ensure_ascii=False))
+
+    def set_branch_mailing_list(self, sucursal: str, emails: List[str]) -> None:
+        cfg = self.get_mailing_lists()
+        b_clean = str(sucursal or "").strip()
+        if not b_clean:
+            return
+        clean_emails = list(dict.fromkeys(e.strip().lower() for e in emails if e and "@" in e))
+        if clean_emails:
+            cfg["by_branch"][b_clean] = clean_emails
+        else:
+            cfg["by_branch"].pop(b_clean, None)
+        self.set_mailing_lists(cfg)
+
+    def resolve_recipients_for_branch(
+        self,
+        sucursal: str = "",
+        inspector_email: str = "",
+        include_extra_legacy: bool = True,
+    ) -> List[str]:
+        """
+        Resuelve destinatarios de correo respetando:
+        1. Lista de la sucursal configurada por CASS/Admin (si existe).
+        2. Lista global opcional (copia central) + extra_notification_emails previos.
+        3. Fallback retrocompatible: si la sucursal no tiene lista propia, usa los perfiles gestor_cass.
+        4. Copia al inspector si tiene email válido.
+        """
+        cfg = self.get_mailing_lists()
+        recips: List[str] = []
+
+        branch_clean = str(sucursal or "").strip()
+        branch_emails = cfg["by_branch"].get(branch_clean, []) if branch_clean else []
+
+        if branch_emails:
+            recips.extend(branch_emails)
+        else:
+            # Fallback retrocompatible: perfiles CASS registrados
+            cass_users = [u for u in self.get_all_users() if u.get("role") == "gestor_cass" and u.get("email")]
+            recips.extend([u["email"] for u in cass_users])
+
+        # Copia global opcional + lista extra previa (nada se rompe)
+        recips.extend(cfg.get("global", []))
+        if include_extra_legacy:
+            recips.extend(self.get_extra_recipients())
+
+        if inspector_email and "@" in inspector_email:
+            recips.append(inspector_email)
+
+        return list(dict.fromkeys(r.strip().lower() for r in recips if r and "@" in r))
+
 
 # Instancia singleton
 _db_instance = None
