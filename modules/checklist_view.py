@@ -1047,23 +1047,20 @@ def render_checklist_view(user: dict):
             generate_sullair_pdf(pdf_payload, checklist_results, pdf_buffer, logo_path)
             pdf_bytes = pdf_buffer.getvalue()
 
-            # 5. Enviar notificación por correo con PDF adjunto a perfiles CASS, inspector y correos adicionales
+            # 5. Enviar notificación por correo con PDF adjunto (ruteado por Sucursal + copia global + inspector)
             email_sent = False
             email_recipients_str = ""
             email_error_msg = ""
             try:
-                cass_users = [u for u in db.get_all_users() if u.get("role") == "gestor_cass"]
-                recipients = [u["email"] for u in cass_users if u.get("email")]
-                
-                user_email = user.get("email")
-                if user_email:
-                    recipients.append(user_email)
-                
-                extra_emails = db.get_extra_recipients()
-                recipients.extend(extra_emails)
-
-                recipients = [r.strip().lower() for r in recipients if r and "@" in r]
-                recipients = list(dict.fromkeys(recipients))
+                branch_target = (
+                    db.get_vehicle_branch(inspection_payload.get("vehicle_id"))
+                    or db.get_user_branch(user)
+                    or ""
+                )
+                recipients = db.resolve_recipients_for_branch(
+                    sucursal=branch_target,
+                    inspector_email=user.get("email") or "",
+                )
 
                 if recipients:
                     email_sent, email_detail = send_inspection_email_detailed(pdf_payload, pdf_bytes, pdf_filename, recipients)
