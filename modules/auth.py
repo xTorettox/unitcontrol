@@ -23,8 +23,14 @@ def init_auth_state():
         sso_user = sso_identity.get("username", "").lower()
         sso_role = sso_identity.get("role", "user").lower()
         sso_name = sso_identity.get("display_name") or sso_user
+        sso_branch = ""
+        try:
+            sso_branch = str(st.query_params.get("sso_branch", "") or "").strip()
+        except Exception:
+            sso_branch = ""
         if not st.session_state.get("authenticated") or not st.session_state.get("user") or st.session_state["user"].get("username") != sso_user:
             user = None
+            db = None
             try:
                 db = get_db()
                 user = db.get_user_by_username(sso_user)
@@ -36,9 +42,19 @@ def init_auth_state():
                     "username": sso_user,
                     "name": sso_name,
                     "role": "admin" if (sso_role == "admin" or sso_user in ("fcendra", "admin")) else "comercial",
+                    "sucursal": sso_branch,
                 }
-            elif sso_role == "admin" or sso_user in ("fcendra", "admin"):
-                user["role"] = "admin"
+            else:
+                if sso_role == "admin" or sso_user in ("fcendra", "admin"):
+                    user["role"] = "admin"
+                # Sincronizar sucursal desde DB o SSO
+                db_branch = db.get_user_branch(user) if db else ""
+                user["sucursal"] = db_branch or sso_branch
+                if sso_branch and not db_branch and db:
+                    try:
+                        db.set_user_branch(user["id"], sso_branch)
+                    except Exception:
+                        pass
             st.session_state["user"] = user
             st.session_state["authenticated"] = True
 
